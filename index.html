@@ -1,0 +1,3470 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ことばをひらく</title>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<style>
+  :root{
+    --bg:#f6f6f3;
+    --ink:#111;
+    --paper:#fff;
+    --line:#111;
+    --muted:#777;
+    --blue:#2563eb;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink)}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic UI",
+    "Yu Gothic",Meiryo,sans-serif;
+    overflow-x:hidden;
+  }
+
+  /* 最小限のヘッダー */
+  header{
+    height:58px;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    padding:0 18px;
+    background:rgba(246,246,243,.94);
+    border-bottom:1px solid #ddd;
+    position:sticky;
+    top:0;
+    z-index:50;
+    backdrop-filter:blur(10px);
+  }
+  .brand{
+    font-size:17px;
+    font-weight:800;
+    letter-spacing:-.02em;
+  }
+  .brand-wrap{display:flex;align-items:center;gap:9px}
+  .qr-icon-btn{
+    width:34px;height:34px;border:1.5px solid #111;border-radius:10px;
+    background:#fff;display:grid;place-items:center;padding:6px;cursor:pointer;
+  }
+  .qr-icon-btn:hover{background:#111}
+  .qr-icon-btn:hover svg{stroke:#fff;fill:#fff}
+  .qr-icon-btn svg{width:100%;height:100%;stroke:#111;fill:#111;stroke-width:1.5}
+  .header-actions{display:flex;align-items:center;gap:8px}
+  .icon-btn,.capture-btn{
+    border:1.5px solid #111;
+    background:#fff;
+    color:#111;
+    border-radius:999px;
+    height:36px;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    cursor:pointer;
+    font-weight:800;
+  }
+  .icon-btn{width:36px;font-size:17px}
+  .capture-btn{padding:0 15px;font-size:13px}
+  .capture-btn:hover,.icon-btn:hover{background:#111;color:#fff}
+
+  /* メインはほぼキャプチャだけ */
+  main{padding:14px}
+  .workspace{
+    width:min(1500px,100%);
+    height:calc(100vh - 86px);
+    min-height:520px;
+    margin:0 auto;
+    background:#161616;
+    border-radius:18px;
+    overflow:hidden;
+    position:relative;
+    box-shadow:0 12px 36px rgba(0,0,0,.10);
+  }
+  #screenCanvas{
+    display:block;
+    width:100%;
+    height:100%;
+    object-fit:contain;
+    cursor:crosshair;
+    touch-action:none;
+  }
+  .empty{
+    position:absolute;inset:0;
+    display:grid;place-items:center;
+    color:#ddd;
+    text-align:center;
+    line-height:1.9;
+    padding:30px;
+    pointer-events:none;
+  }
+  .empty strong{color:#fff;font-size:18px}
+  .hint{
+    position:absolute;
+    left:14px;bottom:14px;
+    background:rgba(0,0,0,.72);
+    color:#fff;
+    border-radius:999px;
+    padding:8px 12px;
+    font-size:12px;
+    pointer-events:none;
+  }
+  .hidden{display:none!important}
+
+  /* 漫画吹き出し */
+  .bubble{
+    position:absolute;
+    z-index:20;
+    width:min(430px,calc(100% - 28px));
+    height:min(360px,calc(100% - 28px));
+    min-width:300px;
+    min-height:190px;
+    max-width:calc(100% - 16px);
+    max-height:calc(100% - 16px);
+    background:transparent;
+    color:#111;
+    padding:8px 14px 16px;
+    opacity:0;
+    transform:translateY(10px) scale(.97);
+    transition:opacity .2s ease, transform .25s cubic-bezier(.2,.8,.2,1),
+               left .18s ease, top .18s ease;
+    display:flex;
+    flex-direction:column;
+    overflow:visible;
+  }
+  .bubble.show{opacity:1;transform:translateY(0) scale(1)}
+  .bubble.dragging,.bubble.resizing{transition:none!important}
+
+  .bubble-shape-layer{
+    position:absolute;
+    inset:0;
+    width:100%;
+    height:100%;
+    z-index:0;
+    overflow:visible;
+    pointer-events:none;
+  }
+  .bubble-shape{
+    fill:#fff;
+    stroke:#111;
+    stroke-width:2;
+    stroke-linejoin:round;
+    stroke-linecap:round;
+    vector-effect:non-scaling-stroke;
+    filter:drop-shadow(8px 9px 0 rgba(0,0,0,.22));
+  }
+
+
+  .bubble-resize-right{
+    position:absolute;
+    top:26px;
+    right:-4px;
+    width:10px;
+    bottom:26px;
+    cursor:ew-resize;
+    touch-action:none;
+    z-index:4;
+  }
+  .bubble-resize-bottom{
+    position:absolute;
+    left:26px;
+    right:26px;
+    bottom:-4px;
+    height:10px;
+    cursor:ns-resize;
+    touch-action:none;
+    z-index:4;
+  }
+
+  /* ドラッグできる余白はすべて手のカーソルにする */
+  .bubble-toolbar{
+    cursor:grab;
+  }
+  .bubble-toolbar:active{
+    cursor:grabbing;
+  }
+  .bubble-toolbar button{
+    cursor:pointer;
+  }
+
+  .bubble-body{
+    cursor:grab;
+  }
+  .bubble-body:active{
+    cursor:grabbing;
+  }
+  .bubble-text{
+    cursor:text;
+  }
+
+  /* 4隅は見た目を出さず、角R部分そのものをリサイズ領域にする */
+  .bubble-resize-corner{
+    position:absolute;
+    width:26px;
+    height:26px;
+    z-index:6;
+    touch-action:none;
+    background:transparent;
+  }
+  .bubble-resize-nw{
+    left:-3px; top:-3px;
+    cursor:nwse-resize;
+  }
+  .bubble-resize-ne{
+    right:-3px; top:-3px;
+    cursor:nesw-resize;
+  }
+  .bubble-resize-sw{
+    left:-3px; bottom:-3px;
+    cursor:nesw-resize;
+  }
+  .bubble-resize-se{
+    right:-3px; bottom:-3px;
+    cursor:nwse-resize;
+  }
+
+  /* 辺によるリサイズも見た目を出さずに維持 */
+  .bubble-resize-left{
+    position:absolute;
+    left:-4px;
+    top:26px;
+    bottom:26px;
+    width:10px;
+    cursor:ew-resize;
+    touch-action:none;
+    z-index:5;
+  }
+  .bubble-resize-top{
+    position:absolute;
+    top:-4px;
+    left:26px;
+    right:26px;
+    height:10px;
+    cursor:ns-resize;
+    touch-action:none;
+    z-index:5;
+  }
+
+  .bubble-toolbar{
+    position:relative;
+    z-index:2;
+    display:flex;
+    flex-wrap:wrap;
+    gap:6px;
+    padding-bottom:10px;
+    margin-bottom:10px;
+    border-bottom:1px solid #ddd;
+    flex:0 0 auto;
+  }
+  .word-btn{
+    appearance:none;
+    background:#fff;
+    color:#111;
+    border:1.5px solid #111;
+    border-radius:999px;
+    padding:7px 10px;
+    font:inherit;
+    font-size:12px;
+    font-weight:800;
+    cursor:pointer;
+    white-space:nowrap;
+    transition:transform .12s ease,background .12s ease,color .12s ease;
+  }
+  .word-btn:hover:not(:disabled){background:#111;color:#fff;transform:translateY(-1px)}
+  .word-btn:disabled{opacity:.35;cursor:not-allowed}
+
+
+  .bubble-toolbar .word-btn:nth-child(5){
+    margin-left:4px;
+  }
+  .bubble-body{
+    position:relative;
+    z-index:2;
+    overflow:auto;
+    scrollbar-width:thin;
+    flex:1 1 auto;
+    min-height:0;
+    padding:4px 10px 10px 4px;
+    cursor:grab;
+  }
+  .bubble-text{
+    font-size:17px;
+    line-height:1.8;
+    white-space:pre-wrap;
+    overflow-wrap:anywhere;
+    min-height:48px;
+  }
+  .bubble-text.swap-out{animation:swapOut .18s ease forwards}
+  .bubble-text.swap-in{animation:swapIn .34s cubic-bezier(.2,.8,.2,1) both}
+  @keyframes swapOut{
+    to{opacity:0;transform:translateY(-7px);filter:blur(4px)}
+  }
+  @keyframes swapIn{
+    from{opacity:0;transform:translateY(9px);filter:blur(4px)}
+    to{opacity:1;transform:none;filter:none}
+  }
+  .loading-row{
+    display:inline-flex;align-items:center;gap:8px;color:#555;font-size:14px
+  }
+  .verification-answer{
+    white-space:pre-wrap;
+    overflow-wrap:anywhere;
+  }
+  .verify-citation{
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    min-width:19px;
+    height:19px;
+    margin:0 2px;
+    padding:0 5px;
+    border:1px solid #111;
+    border-radius:999px;
+    background:#fff;
+    color:#111;
+    font-size:10px;
+    font-weight:900;
+    line-height:1;
+    text-decoration:none;
+    vertical-align:super;
+    cursor:pointer;
+  }
+  .verify-citation:hover{
+    background:#111;
+    color:#fff;
+  }
+  .verification-sources{
+    margin-top:16px;
+    padding-top:13px;
+    border-top:1px solid #d8d8d8;
+    white-space:normal;
+  }
+  .verification-sources-title{
+    margin-bottom:8px;
+    font-size:12px;
+    font-weight:900;
+  }
+  .verification-source{
+    display:grid;
+    grid-template-columns:25px 1fr;
+    gap:7px;
+    align-items:start;
+    margin:6px 0;
+    padding:7px 8px;
+    border:1px solid #ddd;
+    border-radius:10px;
+    background:#fafafa;
+  }
+  .verification-source-number{
+    display:grid;
+    place-items:center;
+    width:23px;
+    height:23px;
+    border-radius:50%;
+    background:#111;
+    color:#fff;
+    font-size:10px;
+    font-weight:900;
+  }
+  .verification-source-main{
+    min-width:0;
+  }
+  .verification-source-link{
+    display:block;
+    color:#125b82;
+    font-size:11px;
+    line-height:1.45;
+    font-weight:800;
+    text-decoration:underline;
+    text-underline-offset:2px;
+    cursor:pointer;
+    overflow-wrap:anywhere;
+  }
+  .verification-source-meta{
+    display:flex;
+    flex-wrap:wrap;
+    gap:5px;
+    margin-top:3px;
+    color:#777;
+    font-size:9px;
+  }
+  .source-kind{
+    display:inline-block;
+    padding:2px 6px;
+    border:1px solid #bbb;
+    border-radius:999px;
+    background:#fff;
+    color:#555;
+    font-size:9px;
+    font-weight:800;
+  }
+  .verification-search-note{
+    margin-top:12px;
+    padding:8px 10px;
+    border:1px solid #d4d4d4;
+    border-radius:10px;
+    background:#f7f7f4;
+    color:#666;
+    font-size:10px;
+    line-height:1.6;
+    white-space:normal;
+  }
+  .spinner{
+    width:15px;height:15px;border-radius:50%;
+    border:2px solid #ccc;border-top-color:#111;
+    animation:spin .75s linear infinite;
+  }
+  @keyframes spin{to{transform:rotate(360deg)}}
+
+  /* ヘルプポップアップ */
+  .help-modal-back{
+    position:fixed;inset:0;background:rgba(0,0,0,.34);z-index:120;
+    display:grid;place-items:center;padding:20px;
+  }
+  .help-modal{
+    position:relative;
+    width:min(920px,95vw);
+    max-height:90vh;
+    overflow:auto;
+    background:#fff;
+    border:2px solid #111;
+    border-radius:24px;
+    box-shadow:10px 12px 0 rgba(0,0,0,.22);
+    padding:22px 24px 24px;
+  }
+  .help-modal-head{
+    display:flex;align-items:flex-start;justify-content:space-between;gap:18px;
+    padding-bottom:15px;border-bottom:1px solid #ddd;
+  }
+  .help-modal-head h2{margin:0 0 6px;font-size:22px}
+  .help-modal-head p{margin:0;color:#555;font-size:13px;line-height:1.6}
+  .help-close{
+    flex:0 0 auto;width:34px;height:34px;border-radius:50%;
+    border:1.5px solid #111;background:#fff;font-size:20px;cursor:pointer;
+  }
+  .help-steps{
+    display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:18px 0 22px;
+  }
+  .help-step{
+    position:relative;border:1.5px solid #111;border-radius:16px;
+    padding:14px 14px 14px 50px;min-height:94px;background:#fafaf8;
+  }
+  .help-step>span{
+    position:absolute;left:13px;top:14px;width:27px;height:27px;border-radius:50%;
+    background:#111;color:#fff;display:grid;place-items:center;font-weight:800;font-size:13px;
+  }
+  .help-step b{display:block;font-size:14px;margin-bottom:5px}
+  .help-step small{display:block;font-size:11px;line-height:1.55;color:#555}
+  .help-section-title{font-size:15px;font-weight:900;margin:2px 0 10px}
+  .help-cards{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+  .help-card{
+    display:grid;grid-template-columns:150px 1fr;gap:12px;align-items:start;
+    border:1px solid #ddd;border-radius:15px;padding:12px;background:#fff;
+  }
+  .help-button-sample{
+    display:inline-flex;align-items:center;justify-content:center;
+    min-height:39px;padding:7px 10px;border:1.5px solid #111;border-radius:999px;
+    font-size:12px;font-weight:900;white-space:nowrap;background:#fff;
+  }
+  .help-card b{font-size:13px}
+  .help-card p{margin:5px 0 0;font-size:11px;line-height:1.65;color:#505050}
+  .help-tips{
+    display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:18px;
+  }
+  .help-tip{
+    border:1px solid #ccc;border-radius:14px;background:#f7f7f4;padding:12px 13px;
+  }
+  .help-tip b{font-size:12px}
+  .help-tip p{margin:5px 0 0;font-size:11px;line-height:1.65;color:#555}
+  .help-footer-note{
+    margin-top:15px;padding-top:13px;border-top:1px solid #ddd;
+    font-size:11px;line-height:1.7;color:#666;
+  }
+  @media(max-width:720px){
+    .help-modal{padding:17px 15px 20px}
+    .help-steps,.help-cards,.help-tips{grid-template-columns:1fr}
+    .help-card{grid-template-columns:135px 1fr}
+  }
+
+  .site-credit{
+    position:fixed;
+    right:14px;
+    bottom:10px;
+    z-index:25;
+    font-size:10px;
+    line-height:1.35;
+    color:rgba(255,255,255,.72);
+    text-align:right;
+    pointer-events:none;
+    user-select:none;
+    letter-spacing:.01em;
+  }
+  @media(max-width:700px){
+    .site-credit{
+      right:8px;
+      bottom:7px;
+      font-size:8px;
+    }
+  }
+
+  /* QRコードポップアップ */
+  .qr-modal-back{
+    position:fixed;inset:0;background:rgba(0,0,0,.32);z-index:110;
+    display:grid;place-items:center;padding:20px;
+  }
+  .qr-modal{
+    position:relative;background:#fff;border:2px solid #111;border-radius:24px;
+    box-shadow:10px 12px 0 rgba(0,0,0,.22);padding:24px 24px 18px;
+    width:min(520px,92vw);text-align:center;
+  }
+  .qr-large{display:block;width:min(420px,78vw);height:auto;margin:0 auto}
+  .qr-url{margin-top:12px;font-size:14px;font-weight:800;word-break:break-all}
+  .qr-close{
+    position:absolute;right:12px;top:12px;width:34px;height:34px;border-radius:50%;
+    border:1.5px solid #111;background:#fff;font-size:20px;cursor:pointer;z-index:2;
+  }
+
+  /* 設定モーダル */
+  .modal-back{
+    position:fixed;inset:0;
+    background:rgba(0,0,0,.28);
+    z-index:100;
+    display:grid;
+    place-items:center;
+    padding:18px;
+  }
+  .modal{
+    width:min(520px,100%);
+    max-height:90vh;
+    overflow:auto;
+    background:#fff;
+    border:2px solid #111;
+    border-radius:22px;
+    box-shadow:10px 12px 0 rgba(0,0,0,.22);
+    padding:18px;
+  }
+  .modal-head{
+    display:flex;align-items:center;justify-content:space-between;gap:12px;
+    margin-bottom:16px;
+  }
+  .modal h2{margin:0;font-size:19px}
+  .close-btn{
+    width:32px;height:32px;border:1.5px solid #111;border-radius:50%;
+    background:#fff;font-size:18px;cursor:pointer
+  }
+  .field{margin:13px 0}
+  .field label{display:block;font-size:12px;font-weight:800;margin-bottom:6px}
+  .field input,.field select{
+    width:100%;
+    padding:11px 12px;
+    border:1.5px solid #111;
+    border-radius:10px;
+    font:inherit;
+    background:#fff;
+  }
+  .grade-setting{
+    margin:15px 0 17px;
+    padding:12px 12px 10px;
+    border:1px solid #d5d5d5;
+    border-radius:13px;
+    background:#fafaf8;
+  }
+  .grade-setting-head{
+    display:flex;
+    align-items:baseline;
+    justify-content:space-between;
+    gap:10px;
+    margin-bottom:8px;
+  }
+  .grade-setting-head label{margin:0!important}
+  .grade-current{
+    font-size:14px;
+    font-weight:900;
+    color:#111;
+    white-space:nowrap;
+  }
+  .grade-range{
+    width:100%;
+    padding:0!important;
+    border:0!important;
+    border-radius:0!important;
+    background:transparent!important;
+    accent-color:#111;
+    cursor:pointer;
+  }
+  .grade-ticks{
+    display:grid;
+    grid-template-columns:repeat(7,1fr);
+    margin-top:5px;
+    color:#777;
+    font-size:9px;
+    line-height:1.25;
+    text-align:center;
+    user-select:none;
+  }
+  .grade-ticks span.active{color:#111;font-weight:900}
+  .grade-note{
+    margin-top:9px;
+    color:#666;
+    font-size:10px;
+    line-height:1.6;
+  }
+  .key-wrap{display:flex;gap:7px}
+  .key-wrap input{flex:1}
+  .mini-btn{
+    border:1.5px solid #111;background:#fff;border-radius:10px;
+    padding:0 12px;font-weight:800;cursor:pointer
+  }
+  .save-btn{
+    width:100%;border:0;background:#111;color:#fff;
+    border-radius:12px;padding:12px;font:inherit;font-weight:800;cursor:pointer
+  }
+  .test{
+    font-size:12px;min-height:18px;margin-top:8px;color:#555
+  }
+  .help{
+    margin-top:17px;padding-top:15px;border-top:1px solid #ddd;
+    font-size:13px;line-height:1.75;color:#444
+  }
+  .help ol{padding-left:20px;margin:8px 0}
+  .help a{color:#111;font-weight:800}
+  .warning{
+    margin-top:12px;
+    padding:10px 11px;
+    border:1px solid #bbb;
+    border-radius:11px;
+    background:#f7f7f5;
+    font-size:11px;
+    line-height:1.65;
+    color:#555;
+  }
+  .status-dot{
+    display:inline-block;width:8px;height:8px;border-radius:50%;
+    background:#bbb;margin-right:5px
+  }
+  .status-dot.ok{background:#16835d}
+  .free-note{
+    margin:10px 0 0;
+    padding:10px 11px;
+    border:1.5px solid #111;
+    border-radius:12px;
+    background:#f7fff9;
+    font-size:12px;
+    line-height:1.65;
+  }
+
+  @media(max-width:760px){
+    main{padding:8px}
+    .workspace{height:calc(100vh - 74px);border-radius:12px}
+    .bubble{width:min(360px,calc(100% - 18px));height:min(340px,calc(100% - 18px));padding:8px 11px 14px}
+    .bubble-text{font-size:15px}
+    .word-btn{font-size:11px;padding:6px 8px}
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand-wrap">
+    <button id="qrBtn" class="qr-icon-btn" aria-label="QRコードを表示" title="このサイトのQRコードを表示">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="2" y="2" width="7" height="7" rx="1"></rect>
+        <rect x="15" y="2" width="7" height="7" rx="1"></rect>
+        <rect x="2" y="15" width="7" height="7" rx="1"></rect>
+        <path d="M15 15h3v3h-3zM19 15h3v3h-3zM15 19h3v3h-3zM20 20h2v2h-2z"></path>
+      </svg>
+    </button>
+    <div class="brand">ことばをひらく</div>
+  </div>
+  <div class="header-actions">
+    <button id="captureBtn" class="capture-btn" title="共有画面を選んだ後このアプリへ戻ります。AIの回答対象は矩形内です。数式・グラフ・表・図がある場合は矩形画像を読み取り補助に使います">画面を取り込む</button>
+    <button id="helpBtn" class="icon-btn" aria-label="ヘルプ" title="使い方・各ボタンの説明">?</button>
+    <button id="settingsBtn" class="icon-btn" aria-label="設定" title="設定">⚙</button>
+  </div>
+</header>
+
+<main>
+  <section id="workspace" class="workspace">
+    <canvas id="screenCanvas"></canvas>
+    <div id="empty" class="empty">
+      <div><strong>画面を取り込む</strong><br>画面・ウィンドウ・タブを選び、文章をドラッグで囲んでください。</div>
+    </div>
+    <div id="hint" class="hint hidden">文章のある場所をドラッグ</div>
+
+    <div id="bubble" class="bubble hidden">
+      <svg id="bubbleShapeLayer" class="bubble-shape-layer" aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none">
+        <path id="bubbleShapePath" class="bubble-shape" d=""></path>
+      </svg>
+      <div class="bubble-toolbar" title="ボタン以外の空白をドラッグして移動">
+        <button class="word-btn" data-action="explain" title="一部を反転選択して押すと、その部分だけを説明します">ということは</button>
+        <button class="word-btn" data-action="analogy" title="一部を反転選択して押すと、その部分だけを言いかえます">いいかえると</button>
+        <button class="word-btn" data-action="summary" title="一部を反転選択して押すと、その部分だけをまとめます">つまり</button>
+        <button class="word-btn" data-action="verify" title="選択部分を最初の原文と比較して確かめます">ほんとうに？</button>
+        <button class="word-btn" data-action="understood">わかった</button>
+        <button class="word-btn" data-action="confused">わからん</button>
+      </div>
+      <div class="bubble-body">
+        <div id="bubbleText" class="bubble-text"></div>
+      </div>
+      <div id="bubbleResizeLeft" class="bubble-resize-left" title="左端をドラッグして幅を変更"></div>
+      <div id="bubbleResizeRight" class="bubble-resize-right" title="右端をドラッグして幅を変更"></div>
+      <div id="bubbleResizeTop" class="bubble-resize-top" title="上端をドラッグして高さを変更"></div>
+      <div id="bubbleResizeBottom" class="bubble-resize-bottom" title="下端をドラッグして高さを変更"></div>
+
+      <div id="bubbleResizeNW" class="bubble-resize-corner bubble-resize-nw" title="左上角をドラッグして拡大縮小"></div>
+      <div id="bubbleResizeNE" class="bubble-resize-corner bubble-resize-ne" title="右上角をドラッグして拡大縮小"></div>
+      <div id="bubbleResizeSW" class="bubble-resize-corner bubble-resize-sw" title="左下角をドラッグして拡大縮小"></div>
+      <div id="bubbleResizeSE" class="bubble-resize-corner bubble-resize-se" title="右下角をドラッグして拡大縮小"></div>
+    </div>
+  </section>
+</main>
+
+<div id="helpModal" class="help-modal-back hidden" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+  <div class="help-modal">
+    <div class="help-modal-head">
+      <div>
+        <h2 id="helpTitle">「ことばをひらく」の使い方</h2>
+        <p>画面の文章を囲んで、分からないところをその場で別の言葉にひらきます。</p>
+      </div>
+      <button id="closeHelp" class="help-close" aria-label="閉じる">×</button>
+    </div>
+
+    <div class="help-steps">
+      <div class="help-step"><span>1</span><b>画面を取り込む</b><small>ブラウザ、PDF、スライドなど、読みたい画面を選びます。</small></div>
+      <div class="help-step"><span>2</span><b>文章を囲む</b><small>読みたい部分をドラッグで矩形選択すると、自動で文字を読み取ります。</small></div>
+      <div class="help-step"><span>3</span><b>ボタンで問いかける</b><small>目的に合うボタンを押すと、設定した学年までの国語表現で説明が変わります。</small></div>
+    </div>
+
+    <div class="help-section-title">6つのボタンは何をしている？</div>
+    <div class="help-cards">
+      <div class="help-card">
+        <div class="help-button-sample">ということは</div>
+        <div><b>意味や帰結を一段ひらきます</b><p>先の内容を受けて、その意味や文脈から無理なく導ける帰結・推測を少し補い、理解を助けます。推測は断定せず、返答は「ということは、」から始まります。</p></div>
+      </div>
+      <div class="help-card">
+        <div class="help-button-sample">いいかえると</div>
+        <div><b>別の具体的な表現に置き換えます</b><p>同じ内容を保ちながら、より具体的な状況・具体例・身近なたとえなどを使って別の表現にします。新しい事実や因果関係を勝手に加えません。</p></div>
+      </div>
+      <div class="help-card">
+        <div class="help-button-sample">つまり</div>
+        <div><b>大事なところだけを短くします</b><p>文章の重要な意味や条件を残して要約します。同じボタンを続けて押すと、さらに短くまとめます。</p></div>
+      </div>
+      <div class="help-card">
+        <div class="help-button-sample">ほんとうに？</div>
+        <div><b>原文と外部資料の両方から確かめます</b><p>まず今の説明が最初の原文からずれていないか確認します。次に、検索対応AIでは学術研究、公的機関、辞書・事典、主要報道機関などを優先して原文の事実関係を外部資料でも確認し、参照資料をリンク付きで表示します。</p></div>
+      </div>
+      <div class="help-card">
+        <div class="help-button-sample">わかった</div>
+        <div><b>理解できたことに短く応答します</b><p>そのやりとりに合った、丁寧で簡潔な返答をします。必要なら理解できたポイントを一言だけ確認します。</p></div>
+      </div>
+      <div class="help-card">
+        <div class="help-button-sample">わからん</div>
+        <div><b>別の視点でもう一度説明します</b><p>分かりにくかったことを丁寧に詫び、直前の説明を言い換えるだけでなく、一つ前の文章に戻って別の順序・視点・具体例で説明し直します。</p></div>
+      </div>
+    </div>
+
+    <div class="help-tips">
+      <div class="help-tip">
+        <b>文章の一部だけを反転選択してからボタンを押せます</b>
+        <p>その部分だけについて「ということは」「いいかえると」「つまり」などを実行します。「ほんとうに？」は、反転した部分を最初の原文とあらためて比較します。</p>
+      </div>
+      <div class="help-tip">
+        <b>数式・記号・図がある範囲も選べます</b>
+        <p>通常の文章は矩形内でOCRしたテキストだけをAIに渡します。数式・グラフ・表・図がある場合は、同じ矩形の切り抜き画像も読み取り補助として使います。画面全体や矩形外の写真・文章は回答に使いません。</p>
+      </div>
+      <div class="help-tip">
+        <b>吹き出しは自由に動かせます</b>
+        <p>上のグレーのバー、またはボタンのない空白部分をドラッグして移動できます。右端・下端・右下をドラッグすると大きさを変えられます。</p>
+      </div>
+      <div class="help-tip">
+        <b>説明する学年を選べます</b>
+        <p>小学3年から中学3年までを設定できます。学年によって漢字だけでなく、説明する情報の数、推論の深さ、一文の長さ、文章全体の長さ、接続表現、抽象語の量まで大きく変えます。初期値は小学5年です。なお、設定した学年は説明レベルの調整にだけ使い、吹き出しの本文には学年や年齢を一切表示しません。文字数は学習指導要領の規定値ではなく、本アプリの読みやすさ目安です。</p>
+      </div>
+      <div class="help-tip">
+        <b>設定ではAIと履歴を管理できます</b>
+        <p>Chrome内蔵AI、Gemini、OpenAIを切り替えられます。やりとりは時刻・使用AI・選択部分・説明学年などとともにCSVで保存できます。</p>
+      </div>
+    </div>
+
+    <div class="help-footer-note">
+      説明の語彙・漢字・熟語・文の構成・表現技法は、設定で選んだ学年までの国語の学習内容を基準にします。言葉遣いは丁寧な「です・ます」調です。
+    </div>
+  </div>
+</div>
+
+<div id="qrModal" class="qr-modal-back hidden" role="dialog" aria-modal="true">
+  <div class="qr-modal">
+    <button id="closeQr" class="qr-close" aria-label="閉じる">×</button>
+    <img class="qr-large" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAV4AAAFeAQAAAADlUEq3AAACUElEQVR4nO2bQY7bMAxFHysDs7Rv0KM4N5gz9Wb2gQLIywIWfheSHCWzaCZFAgUlFwNr9BYECFKflGLibks/7mfBYYcddvh/gJG01+9RYo5BzPl/QVparhOfHf4KS5K0kCwvf9kAcwQYpSPIXfnscDFJO1oALaOqrhl3pBikZdzr0nPwPeBcQLcPsf7c/wY/zw2H77XhapUGrVMU62fEwLjuNTrx2eHWSgTnHKogYwSbI2g9hR0IAtKT3XD4YThHMAsYxjRo/UyD1uk8iPFsYrNXuOHww3CRoYflboKsX272XMn0CFctOu5Vi46SFkoY865i8Aj2Dm8DzDGZFGtTqAhmU5Cdxt/2Gjcc/jZcZjKzJCBIipTlLOVl7hY9B/uE6zkYS/Dqn5DFaS6vXkU7hptzsMxFVcdoOS/zrNRzsFv4mGyHkoxLDVlWMgtl0O0R7BTO/aDWExiEnTKYAUHCGM8G2/RkNxx+GD76wT1/QW0kmGNoekTPwY7hZEAQ65QsV8xlG8gb6wQV6clnhw9rsyxSMu/o6LOS8duljuErLQpNK9iW0uhatFv4yEGO4O1NPwgEPwe7ho8cLI1Emb9E6l0vjdjpxGeHr+z69oH2pdMx2V7wKtotfPtWTQvldUwZiebD0CPYLVzvj+o4pgS0VaD4OfgG8GpmQDI7bR/llegcwcwGtPjt0rvAQZcWPtdTRWC14aVuOPwN+/JWDZIxx/aVms1Kw3PdcPhh+PYcbG4kml0/B/uFr7XoZTBTFOjlyyPYKWz++0GHHXbY4X+A/wClwkETVBBJWQAAAABJRU5ErkJggg==" alt="https://scd-ku.github.io/tsumari のQRコード">
+    <div class="qr-url">https://scd-ku.github.io/tsumari</div>
+  </div>
+</div>
+
+<div id="settingsModal" class="modal-back hidden" role="dialog" aria-modal="true">
+  <div class="modal">
+    <div class="modal-head">
+      <h2 id="settingsTitle">AI 設定</h2>
+      <button id="closeSettings" class="close-btn" aria-label="閉じる">×</button>
+    </div>
+
+    <div class="field">
+      <label for="provider">AI</label>
+      <select id="provider">
+        <option value="chromeai">Chrome内蔵AI（無料・APIキー不要）</option>
+        <option value="gemini-free">Gemini無料枠（2.5 Flash-Lite）</option>
+        <option value="gemini">Gemini（通常）</option>
+        <option value="openai">OpenAI</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label id="apiKeyLabel" for="apiKey">Gemini API Key</label>
+      <div class="key-wrap">
+        <input id="apiKey" type="password" autocomplete="off" placeholder="Google AI Studio のキーを貼り付け">
+        <button id="toggleKey" class="mini-btn" type="button">表示</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="model">モデル</label>
+      <select id="model"></select>
+    </div>
+
+    <div class="grade-setting">
+      <div class="grade-setting-head">
+        <label for="gradeLevel">説明の学年</label>
+        <output id="gradeLabel" class="grade-current" for="gradeLevel">小学5年</output>
+      </div>
+      <input id="gradeLevel" class="grade-range" type="range" min="3" max="9" step="1" value="5"
+             aria-label="説明に使う国語の学年">
+      <div id="gradeTicks" class="grade-ticks" aria-hidden="true">
+        <span>小3</span><span>小4</span><span>小5</span><span>小6</span>
+        <span>中1</span><span>中2</span><span>中3</span>
+      </div>
+      <div class="grade-note">
+        文部科学省の現行学習指導要領（平成29年告示）国語を基準に、
+        漢字・熟語・語彙だけでなく、情報量・一文の長さ・推論の深さ・接続表現・文章構成まで学年ごとに変えます。
+        小3は短く具体的に、中3は根拠・条件・対比も残す設定です。学年は内部の調整にだけ使い、説明本文には表示しません。初期値は小学5年です。
+      </div>
+    </div>
+
+    <div id="searchGroundingField" class="field">
+      <label>「ほんとうに？」のWeb確認</label>
+      <label style="display:flex;align-items:flex-start;gap:8px;font-weight:500;line-height:1.5">
+        <input id="useSearchGrounding" type="checkbox" checked style="width:auto;margin-top:3px">
+        <span>「ほんとうに？」で外部資料を検索する <small style="display:block;color:#777;margin-top:3px">検索対応Geminiでは自動的に外部資料を確認します。無料枠では検索上限に達すると検索なしへ切り替わります。</small></span>
+      </label>
+    </div>
+
+    <button id="saveSettings" class="save-btn">このタブで使う・接続テスト</button>
+    <div id="settingsState" class="test"></div>
+
+    <div class="help">
+      <b>やりとりの記録</b>
+      <div class="free-note">
+        OCRした文章、押したボタン、AIへの入力、AIの返答、時刻、AI設定、説明学年をこのタブ内で記録します。
+      </div>
+      <div style="height:8px"></div>
+      <button id="downloadCsv" class="save-btn" type="button">履歴をCSVで保存</button>
+      <div id="historyCount" class="test">履歴 0件</div>
+    </div>
+
+    <div id="providerHelp" class="help"></div>
+
+    <div class="warning">
+      <b>キーはこのHTMLやGitHubには保存しません。</b><br>
+      入力したキーは、このページを開いている間だけブラウザのメモリに保持します。
+      再読み込みすると消えます。公開サービスで多数の人に使わせる場合は、
+      APIキーをブラウザに置かず、サーバー側へ移す構成を推奨します。
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const $ = s => document.querySelector(s);
+  const $$ = s => [...document.querySelectorAll(s)];
+
+  const workspace = $('#workspace');
+  const canvas = $('#screenCanvas');
+  const ctx = canvas.getContext('2d');
+  const empty = $('#empty');
+  const hint = $('#hint');
+  const captureBtn = $('#captureBtn');
+
+  const bubble = $('#bubble');
+  const bubbleText = $('#bubbleText');
+  const actionButtons = $$('.word-btn');
+  const bubbleResizeLeft = $('#bubbleResizeLeft');
+  const bubbleResizeRight = $('#bubbleResizeRight');
+  const bubbleResizeTop = $('#bubbleResizeTop');
+  const bubbleResizeBottom = $('#bubbleResizeBottom');
+  const bubbleResizeNW = $('#bubbleResizeNW');
+  const bubbleResizeNE = $('#bubbleResizeNE');
+  const bubbleResizeSW = $('#bubbleResizeSW');
+  const bubbleResizeSE = $('#bubbleResizeSE');
+  const bubbleShapeLayer = $('#bubbleShapeLayer');
+  const bubbleShapePath = $('#bubbleShapePath');
+
+  const qrBtn = $('#qrBtn');
+  const qrModal = $('#qrModal');
+  const closeQr = $('#closeQr');
+
+  const helpBtn = $('#helpBtn');
+  const helpModal = $('#helpModal');
+  const closeHelp = $('#closeHelp');
+
+  const settingsBtn = $('#settingsBtn');
+  const modal = $('#settingsModal');
+  const closeSettings = $('#closeSettings');
+  const providerSelect = $('#provider');
+  const settingsTitle = $('#settingsTitle');
+  const apiKeyLabel = $('#apiKeyLabel');
+  const apiKeyInput = $('#apiKey');
+  const modelSelect = $('#model');
+  const gradeSlider = $('#gradeLevel');
+  const gradeLabel = $('#gradeLabel');
+  const gradeTicks = $('#gradeTicks');
+  const saveSettings = $('#saveSettings');
+  const settingsState = $('#settingsState');
+  const toggleKey = $('#toggleKey');
+  const providerHelp = $('#providerHelp');
+  const searchGroundingField = $('#searchGroundingField');
+  const useSearchGrounding = $('#useSearchGrounding');
+  const downloadCsv = $('#downloadCsv');
+  const historyCount = $('#historyCount');
+
+  let baseImage = null;
+  let dragging = false;
+  let dragStart = null;
+  let selection = null;
+  let working = false;
+
+  // 数式・図・記号をAIが元画像から直接読めるように保持
+  let selectedCropCanvas = null;
+  let selectedCropDataUrl = '';
+
+  let bubbleManual = false;
+  let bubbleDragState = null;
+  let bubbleResizeState = null;
+
+  // 吹き出し内で反転選択した文字列。ボタンを押す直前に保存する。
+  let pendingBubbleSelection = '';
+
+  // API key は永続保存しない
+  let openAIKey = '';
+  let geminiKey = '';
+  let geminiFreeKey = '';
+
+  // Chrome内蔵AIは一度だけ作って使い回す
+  let chromeAISession = null;
+  let chromeAIInitPromise = null;
+
+  const GRADE_LABELS={
+    3:'小学3年',
+    4:'小学4年',
+    5:'小学5年',
+    6:'小学6年',
+    7:'中学1年',
+    8:'中学2年',
+    9:'中学3年'
+  };
+
+  const GRADE_KANJI_COUNTS={
+    3:'第1〜3学年の配当漢字（累計440字）',
+    4:'第1〜4学年の配当漢字（累計642字）',
+    5:'第1〜5学年の配当漢字（累計835字）',
+    6:'小学校の学年別漢字配当表1026字',
+    7:'小学校配当漢字に加え、常用漢字300〜400字程度を読む段階',
+    8:'中学1年までに学習した常用漢字に加え、350〜450字程度を読む段階',
+    9:'その他の常用漢字の大体を読む段階'
+  };
+
+  // 小学校の学年別漢字配当表。ローカル判定には使わず、
+  // 毎回のAIプロンプトに「この学年までに使ってよい漢字」として渡す。
+  const PRIMARY_GRADE_KANJI_FOR_PROMPT={
+    1:'一右雨円王音下火花貝学気九休玉金空月犬見五口校左三山子四糸字耳七車手十出女小上森人水正生青夕石赤千川先早草足村大男竹中虫町天田土二日入年白八百文木本名目立力林六',
+    2:'引羽雲園遠何科夏家歌画回会海絵外角楽活間丸岩顔汽記帰弓牛魚京強教近兄形計元言原戸古午後語工公広交光考行高黄合谷国黒今才細作算止市矢姉思紙寺自時室社弱首秋週春書少場色食心新親図数西声星晴切雪船線前組走多太体台地池知茶昼長鳥朝直通弟店点電刀冬当東答頭同道読内南肉馬売買麦半番父風分聞米歩母方北毎妹万明鳴毛門夜野友用曜来里理話',
+    3:'悪安暗医委意育員院飲運泳駅央横屋温化荷界開階寒感漢館岸起期客究急級宮球去橋業曲局銀区苦具君係軽血決研県庫湖向幸港号根祭皿仕死使始指歯詩次事持式実写者主守取酒受州拾終習集住重宿所暑助昭消商章勝乗植申身神真深進世整昔全相送想息速族他打対待代第題炭短談着注柱丁帳調追定庭笛鉄転都度投豆島湯登等動童農波配倍箱畑発反坂板皮悲美鼻筆氷表秒病品負部服福物平返勉放味命面問役薬由油有遊予羊洋葉陽様落流旅両緑礼列練路和',
+    4:'愛案以衣位印英栄塩億加果貨課芽改械害街各覚完官管関観願希季旗器機議求泣給挙漁共協鏡競極訓軍郡径景芸欠結建健験固功好候康差菜最材昨札刷察参産散残氏司試児治辞失借種周祝順初松笑唱焼照臣信成省清静席積折節説浅戦選然争倉巣束側続卒孫帯隊達単置仲兆低底的典伝徒努灯働特熱念敗梅博飯飛必票標不夫付府副兵別辺変便包法望牧末満未民無約勇要養浴利陸良料量輪類令冷例連老労録茨媛岡潟岐熊香佐埼崎滋鹿縄井沖栃奈梨阪阜賀群徳富城',
+    5:'圧移因永営衛易益液演応往桜可仮価河過快解格確額刊幹慣眼基寄規技義逆久旧居許境均禁句経潔件険検限現減故個護効厚耕鉱構興講混査再災妻採際在財罪雑酸賛支志枝師資飼示似識質舎謝授修述術準序招証条状常情織職制性政勢精製税責績接設絶祖素総造像増則測属率損貸態団断築張提程適統銅導独任燃能破犯判版比肥非備評貧布婦武復複仏編弁保墓報豊防貿暴務夢迷綿輸余容略留領停史告喜囲型堂士得救歴殺毒粉紀脈航象貯費賞',
+    6:'異遺域宇映延沿我灰拡革閣割株干巻看簡危机揮貴疑吸供胸郷勤筋系敬警劇激穴絹権憲源厳己呼誤后孝皇紅降鋼刻穀骨困砂座済裁策冊蚕至私姿視詞誌磁射捨尺若樹収宗就衆従縦縮熟純処署諸除将傷障蒸針仁垂推寸盛聖誠宣専泉洗染善奏窓創装層操蔵臓存尊宅担探誕段暖値宙忠著庁頂潮賃痛展討党糖届難乳認納脳派拝背肺俳班晩否批秘腹奮並陛閉片補暮宝訪亡忘棒枚幕密盟模訳郵優幼欲翌乱卵覧裏律臨朗論俵券恩承敵胃腸舌退銭預'
+  };
+
+  function cumulativeKanjiForPrompt(grade){
+    let out='';
+    for(let g=1;g<=Math.min(6,grade);g++) out+=PRIMARY_GRADE_KANJI_FOR_PROMPT[g]||'';
+    return [...new Set([...out])].join('');
+  }
+
+  // 一文の長さ・総文字量は学習指導要領の規定値ではない。
+  // 本アプリで「教科書相当の読みやすさ」に寄せるための保守的な目安。
+  const GRADE_READABILITY_GUIDE={
+    3:{
+      total:'通常は60〜110字。長くても140字まで',
+      sentence:'一文は15〜28字を中心にし、35字をこえない',
+      sentences:'2〜4文',
+      concepts:'新しく説明する大事なことは1〜2個まで',
+      inference:'推論は1段だけ。原因→結果を一つずつつなぐ',
+      connectors:'「まず」「だから」「でも」「たとえば」など、短く意味が見えるものを1〜2回まで',
+      abstraction:'抽象語をできるだけ使わず、人・物・動き・出来事に置き換える',
+      tone:'教科書の本文を先生が口頭で少しやさしく説明する程度'
+    },
+    4:{
+      total:'通常は80〜140字。長くても170字まで',
+      sentence:'一文は18〜32字を中心にし、40字をこえない',
+      sentences:'3〜5文',
+      concepts:'大事なことは2〜3個まで',
+      inference:'理由→結果、例→まとめのどちらか一つをはっきり示す',
+      connectors:'「まず」「つぎに」「そのため」「しかし」「たとえば」を必要なときだけ使う',
+      abstraction:'抽象語より具体的な出来事を優先する',
+      tone:'小学校中学年の説明文として自然な密度'
+    },
+    5:{
+      total:'通常は110〜190字。長くても230字まで',
+      sentence:'一文は22〜38字を中心にし、48字をこえない',
+      sentences:'3〜6文',
+      concepts:'大事なことは3個程度まで',
+      inference:'事実→理由→結果、または例→意味を2段程度までつなぐ',
+      connectors:'「そのため」「しかし」「たとえば」「一方で」「つまり」を関係が明確なときだけ使う',
+      abstraction:'少し抽象的な語も使えるが、必ず具体的な意味が追えるようにする',
+      tone:'小学校高学年の教科書・資料文として自然な説明'
+    },
+    6:{
+      total:'通常は140〜230字。長くても280字まで',
+      sentence:'一文は25〜42字を中心にし、55字をこえない',
+      sentences:'4〜6文',
+      concepts:'大事なことは3〜4個まで',
+      inference:'原因・結果・具体例・まとめを組み合わせて2〜3段まで説明できる',
+      connectors:'「そのため」「一方で」「しかし」「このことから」「たとえば」を適切に使う',
+      abstraction:'小学校で扱う範囲の抽象語は使えるが、専門語は説明を添える',
+      tone:'小学校卒業時の説明文として自然な密度'
+    },
+    7:{
+      total:'通常は170〜270字。長くても330字まで',
+      sentence:'一文は30〜48字を中心にし、65字をこえない',
+      sentences:'4〜7文',
+      concepts:'大事なことは4個程度まで',
+      inference:'原因と結果、意見と根拠、全体と部分を3段程度まで整理する',
+      connectors:'「一方で」「そのため」「したがって」「たとえば」「つまり」などを論理関係に合わせる',
+      abstraction:'中学校で扱う抽象語を使える。専門語は短く定義する',
+      tone:'中学校1年の説明文・評論の導入として自然な密度'
+    },
+    8:{
+      total:'通常は210〜330字。長くても400字まで',
+      sentence:'一文は35〜55字を中心にし、72字をこえない',
+      sentences:'5〜8文',
+      concepts:'大事なことは4〜5個まで',
+      inference:'具体と抽象、原因と結果、意見と根拠を複数組み合わせる',
+      connectors:'「一方で」「したがって」「その結果」「たとえば」「つまり」などを使い分ける',
+      abstraction:'抽象的な概念語を使えるが、論理関係を明示する',
+      tone:'中学校2年の説明文・論説文として自然な密度'
+    },
+    9:{
+      total:'通常は260〜420字。必要なら480字程度まで',
+      sentence:'一文は40〜62字を中心にし、80字をこえない',
+      sentences:'5〜9文',
+      concepts:'大事なことは5〜6個まで。条件や例外も必要なら残す',
+      inference:'主張・根拠・因果・対比・条件を複数段で整理する',
+      connectors:'「一方で」「したがって」「もっとも」「その結果」「つまり」「たとえば」などを論理に応じて使う',
+      abstraction:'中学校段階の抽象語・専門語を適切に使い、必要な語だけ短く定義する',
+      tone:'中学校3年の論説文・説明文として自然な密度。小学生向けに単純化しすぎない'
+    }
+  };
+
+  function gradeActionDirective(action,grade=currentGradeValue()){
+    const g=GRADE_READABILITY_GUIDE[grade] || GRADE_READABILITY_GUIDE[5];
+
+    const actionRules={
+      explain:{
+        3:'「ということは」で足す推論は1つだけにする。原文から言える一番大事な帰結だけを、具体的な言葉で示す。',
+        4:'原文の意味を1段ひらき、理由か結果のどちらかを一つ補う。',
+        5:'意味をひらいたあと、理由・結果・関係のうち必要なものを1〜2段補う。',
+        6:'意味・原因・結果を必要に応じて2段程度つなぎ、条件が重要なら短く残す。',
+        7:'原文の含意、原因と結果、条件を整理し、必要な専門語は短く定義する。',
+        8:'原文の含意と根拠、因果、条件を複数の関係として整理する。',
+        9:'原文の含意、条件、因果、根拠、例外を必要に応じて残し、論理のつながりを明確にする。'
+      },
+      analogy:{
+        3:'家、学校、遊び、食べ物、動物など、すぐ思いうかべられる具体例を1つだけ使う。',
+        4:'身近な具体例を1つ使い、元の内容との対応を短く示す。',
+        5:'具体例かたとえを1〜2個まで使い、どこが同じかを説明する。',
+        6:'具体例・たとえを使いながら、元の仕組みとの対応関係も示す。',
+        7:'身近なたとえだけでなく、構造が似た別の事例への言い換えも使える。',
+        8:'具体例と抽象的な対応関係の両方を示してよい。',
+        9:'たとえの有効な点と限界も必要なら短く示し、概念の対応関係を明確にする。'
+      },
+      summary:{
+        3:'いちばん大事なことを1つだけ、1〜2文でまとめる。',
+        4:'大事なことを1〜2個、2〜3文でまとめる。',
+        5:'中心となる内容と、その理由か結果を2〜3文でまとめる。',
+        6:'主題・理由・結果を必要な範囲で3〜4文にまとめる。',
+        7:'主題と根拠、必要な条件を残して簡潔にまとめる。',
+        8:'主張・根拠・重要な条件を残し、情報の優先順位を付けてまとめる。',
+        9:'論旨、根拠、条件、対比のうち結論に必要なものを残して要約する。'
+      },
+      verify:{
+        3:'検証結果は短くする。事実の確認は「合っています／少しちがいます／分かりません」を中心にし、理由を1つだけ説明する。',
+        4:'原文との差と外部資料の確認結果を、それぞれ短く一つずつ示す。',
+        5:'原文との比較と外部資料の確認を分け、重要な根拠を1〜2個だけ示す。',
+        6:'原文との一致・ずれと外部資料の根拠を整理し、不確かさがあれば短く示す。',
+        7:'原文照合と外部資料の根拠を分け、支持・反証・不明を区別する。',
+        8:'資料間の一致・相違、不確かさ、根拠の強さを必要に応じて整理する。',
+        9:'原文との整合、外部資料の根拠、反対証拠、不確かさを区別して評価する。'
+      }
+    };
+
+    const specific=actionRules[action]?.[grade] || '';
+
+    return `【このボタンでの学年別出力条件】
+- 回答全体：${g.total}
+- 一文：${g.sentence}
+- 文の数：${g.sentences}
+- 情報量：${g.concepts}
+- 推論の深さ：${g.inference}
+- 接続表現：${g.connectors}
+- 抽象度：${g.abstraction}
+- 文体の目安：${g.tone}
+${specific ? '- このボタン固有の条件：'+specific : ''}
+
+重要：
+- 学年を変えたのに、漢字だけ変えてほぼ同じ文章を出すのは禁止です。
+- 小学3年と中学3年で、情報量・抽象度・推論の深さ・文の長さ・接続表現がはっきり違う文章にしてください。
+- 低学年では情報を減らし、具体化し、文を分けてください。
+- 高学年・中学生では、必要な条件・根拠・因果・対比を残し、学年相当の抽象語を使ってください。
+- 出力直前に「この文章は一つ下の学年向け／一つ上の学年向けになっていないか」を内部で比べ、現在の学年らしい文章へ調整してから返してください。
+- この比較や対象学年は内部判断だけに使い、最終本文には学年・年齢・対象読者について一切書かないでください。`;
+  }
+
+
+  const GRADE_STORAGE_KEY='kotobaHirakuGradeV4';
+
+  function loadGradeSetting(){
+    // この版の初期値は必ず小学5年。
+    // 以前の版で保存された小3などの値は引き継がない。
+    let v=5;
+    try{
+      const saved=Number(localStorage.getItem(GRADE_STORAGE_KEY));
+      if(Number.isInteger(saved) && saved>=3 && saved<=9) v=saved;
+    }catch(_e){}
+    return v;
+  }
+
+  let explanationGrade=loadGradeSetting();
+
+  function currentGradeValue(){
+    return explanationGrade;
+  }
+
+  function currentGradeLabel(){
+    return GRADE_LABELS[currentGradeValue()] || '小学5年';
+  }
+
+  function updateGradeUI(){
+    if(!gradeSlider) return;
+    gradeSlider.value=String(explanationGrade);
+    if(gradeLabel) gradeLabel.textContent=currentGradeLabel();
+    if(gradeTicks){
+      [...gradeTicks.children].forEach((el,i)=>{
+        el.classList.toggle('active',i===(explanationGrade-3));
+      });
+    }
+  }
+
+  function curriculumProfile(grade=currentGradeValue()){
+    const label=GRADE_LABELS[grade] || '小学5年';
+    const readability=GRADE_READABILITY_GUIDE[grade] || GRADE_READABILITY_GUIDE[5];
+    const allowedKanji=grade<=6 ? cumulativeKanjiForPrompt(grade) : '';
+
+    const primaryKanjiRule=grade<=6 ? `
+
+【小学校の漢字：最重要】
+次の文字列は、${label}までに「読む」ことを学ぶ学年別漢字配当表の累積漢字です。
+説明本文で漢字を使う場合は、原則としてこの一覧にある漢字だけを使ってください。
+
+${allowedKanji}
+
+必ず守ること：
+- この一覧にない漢字は、説明本文・見出し・文末のどこにも原則として出さないでください。
+- 迷った漢字は使わず、ひらがなにしてください。
+- 「種類」のように、意味そのものも学年より難しい語は、単に「しゅるい」と仮名にするだけでなく、「いくつかの分け方」「ちがうなかま」など、その場に合うやさしい言葉へひらいてください。
+- ただし、専門用語・分類名・正式名称など、別の言葉へ変えると内容が不正確になるキーワードは、用語全体を正しい読みのひらがなにしてください。
+  例：小学3年なら「裸子植物」→「らししょくぶつ」、「被子植物」→「ひししょくぶつ」。
+- 「ら子植物」のような、未習漢字だけを部分的にかなへ変えた混ぜ書きは禁止です。
+- 原文に難しい漢字があっても、それをそのままコピーしないでください。説明文はこの学年の表記に直してください。` : '';
+
+    const gradeDetails={
+      3:`【小学3年までの国語】
+- 主語と述語の対応をはっきりさせます。
+- 修飾する言葉は、説明する言葉の近くに置きます。
+- 一つの文に情報を詰め込みません。
+- 日常生活、学校生活、身近な自然や社会で使う具体的な語を中心にします。
+- 抽象的な熟語、専門分野だけで使う語、長い漢語の連続は避けます。
+- 比喩・反復・倒置・体言止めという専門名称は前提にしません。必要なら「〜のようにたとえています」など普通の言葉で説明します。
+- 接続は、順序・理由・反対・例がすぐ分かる単純なものを中心にします。`,
+      4:`【小学4年までの国語】
+- 主語と述語、修飾する語とされる語の関係を明確にします。
+- 段落の中心が分かるようにし、理由・例・まとめの順序を追いやすくします。
+- 具体的な語を優先し、抽象的な熟語を続けません。
+- 比喩などを使う場合も、その意味が本文だけで分かるようにします。
+- 接続語は文と文の関係をはっきりさせるためにだけ使います。`,
+      5:`【小学5年までの国語】
+- 語句と語句の関係、語順、文と文のつながり、文章全体の構成が見えるようにします。
+- 事実と考え、理由と結論、例と説明を分けます。
+- 思考に関わる語も使えますが、一読で意味が分からない抽象語は具体的な出来事や動作に直します。
+- 比喩や反復などの「表現の工夫」は扱えますが、名称だけで説明を終えません。
+- 倒置・体言止めは既習の専門用語として前提にせず、「語順を変えた言い方」「名詞で文を止めた言い方」のようにひらきます。`,
+      6:`【小学6年までの国語】
+- 語句の係り方、語順、文と文の関係、文章の構成と展開を意識します。
+- 原因と結果、事実と考え、具体例とまとめの関係を明示します。
+- 小学校段階を超える抽象語・専門的な熟語は、説明なしで置きません。
+- 比喩や反復などの表現の工夫は扱えますが、説明文では分かりやすさを優先します。`,
+      7:`【中学1年までの国語】
+- 事象や行為を表す語句を広げつつ、辞書的な意味と文脈上の意味を区別します。
+- 指示する語句と接続する語句の役割を明確にします。
+- 原因と結果、意見と根拠、全体と部分の関係が追える構成にします。
+- 比喩、反復、倒置、体言止めなどは名称と働きを使ってよい段階です。ただし必要な場合だけ使います。`,
+      8:`【中学2年までの国語】
+- 抽象的な概念語、類義語・対義語、同音異義語、多義語を扱えますが、抽象語を重ねません。
+- 文の成分の順序や照応、助詞・助動詞の働きを踏まえ、複文でも関係を明確にします。
+- 意見と根拠、具体と抽象の関係を明示し、論理の飛躍を避けます。`,
+      9:`【中学3年までの国語】
+- 慣用句や四字熟語、和語・漢語・外来語を適切に使い分けられます。
+- 話や文章の種類と特徴に応じ、事実・根拠・主張の関係を明確にします。
+- 複数の見方を整理できますが、説明文では難解さより明瞭さを優先します。`
+    };
+
+    return `【学年制約：他の指示より優先】
+対象は「${label}」です。
+生成する説明は、現行の小・中学校学習指導要領の国語で、この学年までに学ぶ範囲を上限として書いてください。
+原文が大学・高校レベルでも、説明側の語彙・漢字・熟語・文の構成・接続表現・表現技法は必ずこの学年までへひらいてください。
+${primaryKanjiRule}
+
+${gradeDetails[grade] || gradeDetails[5]}
+
+【文章の読みやすさ：このアプリでの強い制約】
+※次の文字数は学習指導要領そのものの規定値ではありません。学年差が実際の出力にはっきり表れるよう、教科書相当の読みやすさを目安に本アプリで設定した制約です。
+- 回答全体：${readability.total}
+- 一文：${readability.sentence}
+- 文の数：${readability.sentences}
+- 情報量：${readability.concepts}
+- 推論の深さ：${readability.inference}
+- 接続表現：${readability.connectors}
+- 抽象度：${readability.abstraction}
+- 文体：${readability.tone}
+
+【学年差を必ず出す】
+- 同じ原文・同じボタンでも、学年が違えば文章を作り直してください。単なる漢字の置き換えは禁止です。
+- 小学3年では、二次的な情報・例外・細かな条件は原則として捨て、一番大事な1〜2点だけを具体的に説明してください。
+- 小学5年では、中心内容に加えて理由や結果を少し残してください。
+- 中学1年以降では、原因・根拠・条件・対比などを学年に応じて段階的に残してください。
+- 中学3年では、小学生向けのように単純化しすぎず、必要な抽象語・専門語・条件を説明付きで残してください。
+
+【対象学年は内部設定としてのみ使う】
+- 対象学年は、語彙・漢字・文の長さ・情報量・推論の深さを調整するための内部条件です。
+- 最終回答の本文では、対象学年そのものに一切触れないでください。
+- 「小学3年向けに」「小学5年生でも分かるように」「中学3年では」「この学年では」「対象学年に合わせると」のような表現は禁止です。
+- 「小学生向け」「中学生向け」「子ども向け」「年齢に合わせて」などのメタ説明も禁止です。
+- 「やさしく説明します」「分かりやすく言うと」など、説明レベルを宣言する前置きも不要です。
+- 返答は、最初から自然な説明そのものを書いてください。
+- 学年制約を守ったこと、漢字を調整したこと、文を短くしたことなどの内部処理も本文に書かないでください。
+
+【毎回、出力直前に内部で必ず確認】
+1. 漢字はこの学年までか。迷う漢字はひらがなにしたか。
+2. 漢字が読めても、熟語や語彙そのものがこの学年には難しくないか。
+3. 専門用語を残す必要があるとき、未習漢字を含む用語全体を正しいひらがなにしたか。
+4. 一文が長すぎないか。主語と述語が遠く離れていないか。
+5. 修飾する言葉が何にかかるか明確か。
+6. 接続詞を使いすぎていないか。関係が明確な場合だけ使っているか。
+7. 説明の順序が、対象学年の教科書で読める程度に単純で追いやすいか。
+8. 比喩・反復・倒置・体言止めなどを、その学年より先の知識として要求していないか。
+9. 不要な前置き、メタ説明、難しい見出しを入れていないか。
+
+この点検結果は本文には書かず、条件を満たした説明だけを返してください。`;
+  }
+
+  let state = freshState();
+
+  // タブを閉じるまで保持する全やりとり履歴
+  let interactionLog = [];
+  let selectionSession = 0;
+
+  function freshState(){
+    return {
+      originalText:'',
+      currentText:'',
+      history:[],
+      lastTransformAction:null
+    };
+  }
+
+  function resetState(){
+    state = freshState();
+    bubbleText.textContent = '';
+    selectedCropCanvas = null;
+    selectedCropDataUrl = '';
+  }
+
+  function nowISO(){
+    return new Date().toISOString();
+  }
+
+  function localTimeString(){
+    const d=new Date();
+    const pad=n=>String(n).padStart(2,'0');
+    return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+
+  function currentModelLabel(){
+    if(currentProvider()==='chromeai') return 'Gemini Nano (Chrome built-in)';
+    return modelSelect?.value || '';
+  }
+
+  function logInteraction(kind, action, input, output, extra='', selectedText=''){
+    interactionLog.push({
+      session: selectionSession,
+      time_iso: nowISO(),
+      time_local: localTimeString(),
+      kind,
+      action: action || '',
+      provider: providerName ? providerName() : '',
+      provider_id: currentProvider ? currentProvider() : '',
+      model: currentModelLabel(),
+      grade_value: currentGradeValue(),
+      grade_label: currentGradeLabel(),
+      input: input || '',
+      output: output || '',
+      original_text: state.originalText || '',
+      selected_text: selectedText || '',
+      extra: extra || ''
+    });
+    if(historyCount) historyCount.textContent=`履歴 ${interactionLog.length}件`;
+  }
+
+  function csvEscape(value){
+    const s=String(value ?? '');
+    return '"' + s.replace(/"/g,'""') + '"';
+  }
+
+  function downloadHistoryCSV(){
+    if(!interactionLog.length){
+      settingsState.textContent='まだ保存できる履歴がありません。';
+      return;
+    }
+
+    const header=[
+      'session',
+      'time_local',
+      'time_iso',
+      'kind',
+      'action',
+      'provider',
+      'provider_id',
+      'model',
+      'grade_value',
+      'grade_label',
+      'original_text',
+      'selected_text',
+      'input',
+      'output',
+      'extra'
+    ];
+
+    const rows=[header.map(csvEscape).join(',')];
+    for(const r of interactionLog){
+      rows.push([
+        r.session,
+        r.time_local,
+        r.time_iso,
+        r.kind,
+        r.action,
+        r.provider,
+        r.provider_id,
+        r.model,
+        r.grade_value,
+        r.grade_label,
+        r.original_text,
+        r.selected_text,
+        r.input,
+        r.output,
+        r.extra
+      ].map(csvEscape).join(','));
+    }
+
+    // Excelで日本語が文字化けしにくいようBOM付きUTF-8
+    const blob=new Blob(['\uFEFF'+rows.join('\r\n')],{type:'text/csv;charset=utf-8'});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    const d=new Date();
+    const pad=n=>String(n).padStart(2,'0');
+    a.href=url;
+    a.download=`kotoba_hiraku_history_${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    settingsState.textContent=`履歴 ${interactionLog.length}件をCSVで保存しました。`;
+  }
+
+  function setButtonsDisabled(v){
+    actionButtons.forEach(b => b.disabled = v);
+  }
+
+  // <canvas> 自体は workspace 全体の大きさですが、object-fit:contain により
+  // 実際の画像はその内側にレターボックス付きで表示されることがあります。
+  // getBoundingClientRect() は余白を含む canvas 要素全体を返すため、
+  // 実画像が描画されている表示領域を別に計算します。
+  function canvasContentRect(){
+    const r=canvas.getBoundingClientRect();
+
+    if(!canvas.width || !canvas.height || !r.width || !r.height){
+      return {
+        left:r.left, top:r.top, width:r.width, height:r.height,
+        right:r.right, bottom:r.bottom
+      };
+    }
+
+    const imageAspect=canvas.width/canvas.height;
+    const boxAspect=r.width/r.height;
+
+    let width,height,left,top;
+
+    if(imageAspect>boxAspect){
+      // 横幅いっぱい。上下に余白。
+      width=r.width;
+      height=width/imageAspect;
+      left=r.left;
+      top=r.top+(r.height-height)/2;
+    }else{
+      // 高さいっぱい。左右に余白。
+      height=r.height;
+      width=height*imageAspect;
+      top=r.top;
+      left=r.left+(r.width-width)/2;
+    }
+
+    return {
+      left,top,width,height,
+      right:left+width,
+      bottom:top+height
+    };
+  }
+
+  function canvasPoint(ev, clampToImage=false){
+    const r=canvasContentRect();
+
+    let px=ev.clientX;
+    let py=ev.clientY;
+
+    const outside=px<r.left || px>r.right || py<r.top || py>r.bottom;
+    if(outside && !clampToImage) return null;
+
+    // ドラッグを画像の外へ少しはみ出した場合は画像端に固定する。
+    px=Math.max(r.left,Math.min(r.right,px));
+    py=Math.max(r.top,Math.min(r.bottom,py));
+
+    return {
+      x:Math.max(0,Math.min(canvas.width,
+        (px-r.left)*canvas.width/r.width
+      )),
+      y:Math.max(0,Math.min(canvas.height,
+        (py-r.top)*canvas.height/r.height
+      ))
+    };
+  }
+
+  function draw(){
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    if(!baseImage) return;
+
+    ctx.drawImage(baseImage,0,0,canvas.width,canvas.height);
+
+    if(selection){
+      const {x,y,w,h}=selection;
+      ctx.save();
+      ctx.fillStyle='rgba(0,0,0,.28)';
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.clearRect(x,y,w,h);
+      ctx.drawImage(baseImage,x,y,w,h,x,y,w,h);
+      ctx.strokeStyle='#fff';
+      ctx.lineWidth=Math.max(2,canvas.width/800);
+      ctx.setLineDash([12,8]);
+      ctx.strokeRect(x,y,w,h);
+      ctx.restore();
+    }
+  }
+
+  async function captureScreen(){
+    try{
+      const captureOptions={
+        video:{frameRate:1},
+        audio:false
+      };
+
+      // 対応Chromeでは、共有対象のタブ／ウィンドウではなく
+      // 「ことばをひらく」側にフォーカスを残す。
+      let captureController=null;
+      if('CaptureController' in window){
+        try{
+          captureController=new CaptureController();
+
+          // Chromeの世代によって名称が異なるため両方に対応。
+          try{
+            captureController.setFocusBehavior('focus-capturing-application');
+          }catch(_e1){
+            try{
+              captureController.setFocusBehavior('no-focus-change');
+            }catch(_e2){}
+          }
+
+          captureOptions.controller=captureController;
+        }catch(_e){
+          captureController=null;
+        }
+      }
+
+      const stream = await navigator.mediaDevices.getDisplayMedia(captureOptions);
+
+      // ブラウザ実装がCaptureControllerを無視する場合の補助。
+      // 共有選択ダイアログが閉じた直後に元アプリへフォーカスを要求する。
+      try{ window.focus(); }catch(_e){}
+      requestAnimationFrame(()=>{ try{ window.focus(); }catch(_e){} });
+      setTimeout(()=>{ try{ window.focus(); }catch(_e){} },50);
+      setTimeout(()=>{ try{ window.focus(); }catch(_e){} },180);
+
+      const video=document.createElement('video');
+      video.srcObject=stream;
+      video.muted=true;
+      await video.play();
+      await new Promise(r=>setTimeout(r,250));
+
+      const tmp=document.createElement('canvas');
+      tmp.width=video.videoWidth;
+      tmp.height=video.videoHeight;
+      tmp.getContext('2d').drawImage(video,0,0);
+      stream.getTracks().forEach(t=>t.stop());
+
+      const img=new Image();
+      img.onload=()=>{
+        baseImage=img;
+        canvas.width=img.width;
+        canvas.height=img.height;
+        selection=null;
+        resetState();
+        bubbleManual=false;
+        bubble.style.removeProperty('left');
+        bubble.style.removeProperty('top');
+        bubble.style.removeProperty('width');
+        bubble.style.removeProperty('height');
+        bubble.classList.add('hidden');
+        bubble.classList.remove('show');
+                empty.classList.add('hidden');
+        hint.classList.remove('hidden');
+        draw();
+      };
+      img.src=tmp.toDataURL('image/png');
+    }catch(e){
+      console.error(e);
+      alert('画面の取り込みがキャンセルされたか、ブラウザが対応していません。Chrome / Edgeでお試しください。');
+    }
+  }
+
+  canvas.addEventListener('pointerdown',ev=>{
+    if(!baseImage || working) return;
+
+    // 黒い余白では選択を開始しない。
+    const p=canvasPoint(ev,false);
+    if(!p) return;
+
+    dragging=true;
+    dragStart=p;
+    selection={x:dragStart.x,y:dragStart.y,w:0,h:0};
+    bubble.classList.remove('show');
+    setTimeout(()=>bubble.classList.add('hidden'),120);
+    canvas.setPointerCapture(ev.pointerId);
+  });
+
+  canvas.addEventListener('pointermove',ev=>{
+    if(!dragging || !dragStart) return;
+
+    // ドラッグ中に画像外へ出た場合は画像端までの選択にする。
+    const p=canvasPoint(ev,true);
+    if(!p) return;
+
+    selection={
+      x:Math.min(dragStart.x,p.x),
+      y:Math.min(dragStart.y,p.y),
+      w:Math.abs(p.x-dragStart.x),
+      h:Math.abs(p.y-dragStart.y)
+    };
+    draw();
+  });
+
+  canvas.addEventListener('pointerup',async ev=>{
+    if(!dragging) return;
+    dragging=false;
+    try{canvas.releasePointerCapture(ev.pointerId)}catch(_e){}
+    if(!selection || selection.w<24 || selection.h<18){
+      selection=null;
+      draw();
+      return;
+    }
+
+    // 新しい矩形で完全リセット
+    selectionSession += 1;
+    resetState();
+    bubbleManual=false;
+    bubble.style.removeProperty('left');
+    bubble.style.removeProperty('top');
+    bubble.style.removeProperty('width');
+    bubble.style.removeProperty('height');
+    hint.classList.add('hidden');
+    draw();
+    showBubbleLoading('文字を読み取っています…');
+    await runOCR();
+  });
+
+  function makeCrop(){
+    const {x,y,w,h}=selection;
+    const crop=document.createElement('canvas');
+
+    // 小さい文字のOCR精度を少し上げるため拡大
+    const scale = Math.min(2, Math.max(1, 1400/Math.max(w,1)));
+    crop.width=Math.max(1,Math.round(w*scale));
+    crop.height=Math.max(1,Math.round(h*scale));
+    const c=crop.getContext('2d');
+    c.imageSmoothingEnabled=true;
+    c.imageSmoothingQuality='high';
+    c.drawImage(baseImage,x,y,w,h,0,0,crop.width,crop.height);
+    return crop;
+  }
+
+  async function runOCR(){
+    working=true;
+    setButtonsDisabled(true);
+    try{
+      const crop=makeCrop();
+
+      // OCR用画像を、そのままAIの視覚入力にも再利用する。
+      // Tesseractが苦手な数式・分数・指数・根号・図中記号はAIが画像から読む。
+      selectedCropCanvas = crop;
+      selectedCropDataUrl = crop.toDataURL('image/png');
+
+      const out=await Tesseract.recognize(crop,'jpn+eng');
+      const text=(out.data.text||'')
+        .replace(/[ \t]+\n/g,'\n')
+        .replace(/\n{3,}/g,'\n\n')
+        .trim();
+
+      state.originalText=text;
+      state.currentText=text;
+
+      if(text){
+        logInteraction('ocr','OCR','',text,'矩形領域をOCR');
+
+        await replaceBubbleText(text);
+      }else{
+        await replaceBubbleText('文字をうまく読み取れませんでした。もう一度、文字の周りを少し広めに囲んでください。');
+      }
+    }catch(e){
+      console.error(e);
+      await replaceBubbleText('OCRに失敗しました。ネット接続を確認してください。');
+    }finally{
+      working=false;
+      setButtonsDisabled(!state.originalText);
+    }
+  }
+
+  function showBubbleLoading(message){
+    bubble.classList.remove('hidden');
+    positionBubble(true);
+        updateBubbleShape();
+    requestAnimationFrame(()=>{
+      bubble.classList.add('show');
+      updateBubbleShape();
+    });
+    bubbleText.innerHTML=`<span class="loading-row"><span class="spinner"></span>${escapeHTML(message)}</span>`;
+    setButtonsDisabled(true);
+  }
+
+  async function replaceBubbleText(text){
+    bubbleText.classList.remove('swap-in');
+    bubbleText.classList.add('swap-out');
+    await wait(170);
+    bubbleText.textContent=text;
+    bubbleText.classList.remove('swap-out');
+    void bubbleText.offsetWidth;
+    bubbleText.classList.add('swap-in');
+    await wait(340);
+    bubbleText.classList.remove('swap-in');
+  }
+
+  function wait(ms){return new Promise(r=>setTimeout(r,ms))}
+
+  function selectionRectInWorkspace(){
+    if(!selection) return null;
+
+    const wr=workspace.getBoundingClientRect();
+    const cr=canvasContentRect();
+    const sx=cr.width/canvas.width;
+    const sy=cr.height/canvas.height;
+
+    const left=(cr.left-wr.left)+selection.x*sx;
+    const top=(cr.top-wr.top)+selection.y*sy;
+    const width=selection.w*sx;
+    const height=selection.h*sy;
+
+    return {
+      left,
+      top,
+      width,
+      height,
+      right:left+width,
+      bottom:top+height
+    };
+  }
+
+  function clamp(n,min,max){
+    return Math.max(min,Math.min(max,n));
+  }
+
+  function clampBubbleInsideWorkspace(){
+    if(bubble.classList.contains('hidden')) return;
+    const wr=workspace.getBoundingClientRect();
+    const margin=8;
+    const bw=bubble.offsetWidth;
+    const bh=bubble.offsetHeight;
+    const left=clamp(bubble.offsetLeft,margin,Math.max(margin,wr.width-bw-margin));
+    const top=clamp(bubble.offsetTop,margin,Math.max(margin,wr.height-bh-margin));
+    bubble.style.left=Math.round(left)+'px';
+    bubble.style.top=Math.round(top)+'px';
+  }
+
+  function positionBubble(force=false){
+    if(!selection) return;
+    if(bubbleManual && !force){
+      clampBubbleInsideWorkspace();
+      updateBubbleShape();
+      return;
+    }
+
+    const wr=workspace.getBoundingClientRect();
+    const s=selectionRectInWorkspace();
+    if(!s) return;
+
+    const gap=24;
+    const margin=14;
+    const bw=bubble.offsetWidth || Math.min(430,wr.width-28);
+    const bh=bubble.offsetHeight || Math.min(360,wr.height-28);
+
+    let left=s.right+gap;
+    let top=clamp(s.top,margin,Math.max(margin,wr.height-bh-margin));
+
+    if(left+bw>wr.width-margin){
+      left=s.left-bw-gap;
+    }
+
+    if(left<margin){
+      left=clamp(s.left,margin,Math.max(margin,wr.width-bw-margin));
+      top=s.bottom+gap;
+      if(top+bh>wr.height-margin){
+        top=Math.max(margin,s.top-bh-gap);
+      }
+    }
+
+    bubble.style.left=Math.round(left)+'px';
+    bubble.style.top=Math.round(top)+'px';
+    clampBubbleInsideWorkspace();
+    updateBubbleShape();
+  }
+
+  function updateBubbleShape(){
+    if(!selection || bubble.classList.contains('hidden')) return;
+
+    const s=selectionRectInWorkspace();
+    if(!s) return;
+
+    const bw=bubble.offsetWidth;
+    const bh=bubble.offsetHeight;
+    bubbleShapeLayer.setAttribute('viewBox',`0 0 ${bw} ${bh}`);
+
+    const pad=1.5;
+    const r=Math.min(24, bw/2-3, bh/2-3);
+
+    const bcX=bw/2;
+    const bcY=bh/2;
+    const targetX=(s.left+s.width/2)-bubble.offsetLeft;
+    const targetY=(s.top+s.height/2)-bubble.offsetTop;
+
+    const dx=targetX-bcX;
+    const dy=targetY-bcY;
+    const len=Math.hypot(dx,dy);
+    if(len<10) return;
+
+    const ux=dx/len;
+    const uy=dy/len;
+    const halfW=Math.max(1,bw/2-pad);
+    const halfH=Math.max(1,bh/2-pad);
+    const tx=Math.abs(dx)>0.0001 ? halfW/Math.abs(dx) : Infinity;
+    const ty=Math.abs(dy)>0.0001 ? halfH/Math.abs(dy) : Infinity;
+    const t=Math.min(tx,ty);
+
+    const baseX=bcX+dx*t;
+    const baseY=bcY+dy*t;
+
+    const tailLength=34;
+    const halfBase=13;
+    const tip={x:baseX+ux*tailLength,y:baseY+uy*tailLength};
+    const p1={x:baseX-uy*halfBase,y:baseY+ux*halfBase};
+    const p2={x:baseX+uy*halfBase,y:baseY-ux*halfBase};
+
+    let side='right';
+    const dLeft=Math.abs(baseX-pad);
+    const dRight=Math.abs(baseX-(bw-pad));
+    const dTop=Math.abs(baseY-pad);
+    const dBottom=Math.abs(baseY-(bh-pad));
+    const m=Math.min(dLeft,dRight,dTop,dBottom);
+    if(m===dTop) side='top';
+    else if(m===dBottom) side='bottom';
+    else if(m===dLeft) side='left';
+    else side='right';
+
+    let a,b;
+    if(side==='top' || side==='bottom'){
+      a = p1.x <= p2.x ? p1 : p2;
+      b = p1.x <= p2.x ? p2 : p1;
+    }else{
+      a = p1.y <= p2.y ? p1 : p2;
+      b = p1.y <= p2.y ? p2 : p1;
+    }
+
+    const num=n=>Number(n).toFixed(1);
+    const left=pad, right=bw-pad, top=pad, bottom=bh-pad;
+    const path=[];
+
+    const M=(x,y)=>path.push(`M ${num(x)} ${num(y)}`);
+    const L=(x,y)=>path.push(`L ${num(x)} ${num(y)}`);
+    const Q=(cx,cy,x,y)=>path.push(`Q ${num(cx)} ${num(cy)} ${num(x)} ${num(y)}`);
+
+    M(left+r, top);
+
+    if(side==='top'){
+      L(Math.max(left+r, Math.min(a.x, right-r)), top);
+      L(tip.x, tip.y);
+      L(Math.max(left+r, Math.min(b.x, right-r)), top);
+    }
+    L(right-r, top);
+    Q(right, top, right, top+r);
+
+    if(side==='right'){
+      L(right, Math.max(top+r, Math.min(a.y, bottom-r)));
+      L(tip.x, tip.y);
+      L(right, Math.max(top+r, Math.min(b.y, bottom-r)));
+    }
+    L(right, bottom-r);
+    Q(right, bottom, right-r, bottom);
+
+    if(side==='bottom'){
+      L(Math.max(left+r, Math.min(b.x, right-r)), bottom);
+      L(tip.x, tip.y);
+      L(Math.max(left+r, Math.min(a.x, right-r)), bottom);
+    }
+    L(left+r, bottom);
+    Q(left, bottom, left, bottom-r);
+
+    if(side==='left'){
+      L(left, Math.max(top+r, Math.min(b.y, bottom-r)));
+      L(tip.x, tip.y);
+      L(left, Math.max(top+r, Math.min(a.y, bottom-r)));
+    }
+    L(left, top+r);
+    Q(left, top, left+r, top);
+    path.push('Z');
+
+    bubbleShapePath.setAttribute('d', path.join(' '));
+  }
+
+  function resetBubblePointerStates(){
+    bubbleDragState=null;
+    bubbleResizeState=null;
+    bubble.classList.remove('dragging','resizing');
+  }
+
+  function startBubbleDrag(ev, captureEl){
+    if(ev.button!==0) return;
+
+    // AIボタン、リンク、選択中テキストなど、操作対象そのものでは移動を開始しない。
+    if(ev.target.closest('button,a,input,select,textarea,.bubble-text')) return;
+
+    ev.preventDefault();
+    bubbleManual=true;
+    bubbleDragState={
+      pointerId:ev.pointerId,
+      startX:ev.clientX,
+      startY:ev.clientY,
+      left:bubble.offsetLeft,
+      top:bubble.offsetTop,
+      captureEl
+    };
+    bubble.classList.add('dragging');
+    try{captureEl.setPointerCapture(ev.pointerId)}catch{}
+  }
+
+  function moveBubbleDrag(ev){
+    if(!bubbleDragState || ev.pointerId!==bubbleDragState.pointerId) return;
+    const wr=workspace.getBoundingClientRect();
+    const margin=8;
+    const nextLeft=bubbleDragState.left+(ev.clientX-bubbleDragState.startX);
+    const nextTop=bubbleDragState.top+(ev.clientY-bubbleDragState.startY);
+    bubble.style.left=Math.round(clamp(nextLeft,margin,Math.max(margin,wr.width-bubble.offsetWidth-margin)))+'px';
+    bubble.style.top=Math.round(clamp(nextTop,margin,Math.max(margin,wr.height-bubble.offsetHeight-margin)))+'px';
+    updateBubbleShape();
+  }
+
+  function endBubbleDrag(ev){
+    if(!bubbleDragState || ev.pointerId!==bubbleDragState.pointerId) return;
+    try{bubbleDragState.captureEl?.releasePointerCapture(ev.pointerId)}catch{}
+    bubbleDragState=null;
+    bubble.classList.remove('dragging');
+    updateBubbleShape();
+  }
+
+  // 上部：6つのボタンそのもの以外の余白で移動
+  const bubbleToolbar=$('.bubble-toolbar');
+  bubbleToolbar.addEventListener('pointerdown',ev=>{
+    if(ev.target.closest('button')) return;
+    startBubbleDrag(ev,bubbleToolbar);
+  });
+  bubbleToolbar.addEventListener('pointermove',moveBubbleDrag);
+  bubbleToolbar.addEventListener('pointerup',endBubbleDrag);
+  bubbleToolbar.addEventListener('pointercancel',resetBubblePointerStates);
+
+  // 本文：文字そのものではなく、文字の周囲の余白で移動
+  const bubbleBody=$('.bubble-body');
+  bubbleBody.addEventListener('pointerdown',ev=>{
+    if(ev.target.closest('.bubble-text,a,button')) return;
+    startBubbleDrag(ev,bubbleBody);
+  });
+  bubbleBody.addEventListener('pointermove',moveBubbleDrag);
+  bubbleBody.addEventListener('pointerup',endBubbleDrag);
+  bubbleBody.addEventListener('pointercancel',resetBubblePointerStates);
+
+  // bubble本体の、toolbar/body以外の余白も移動可能にする。
+  bubble.addEventListener('pointerdown',ev=>{
+    if(
+      ev.target.closest(
+        'button,a,input,select,textarea,.bubble-text,.bubble-resize-left,.bubble-resize-right,'+
+        '.bubble-resize-top,.bubble-resize-bottom,.bubble-resize-corner'
+      )
+    ) return;
+
+    if(ev.target===bubble || ev.target===bubbleShapeLayer || ev.target===bubbleShapePath){
+      startBubbleDrag(ev,bubble);
+    }
+  });
+  bubble.addEventListener('pointermove',moveBubbleDrag);
+  bubble.addEventListener('pointerup',endBubbleDrag);
+  bubble.addEventListener('pointercancel',resetBubblePointerStates);
+
+
+  function startBubbleResize(ev, mode, captureEl){
+    if(ev.button!==0) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+
+    bubbleManual=true;
+    bubbleResizeState={
+      pointerId:ev.pointerId,
+      mode,
+      captureEl,
+      startX:ev.clientX,
+      startY:ev.clientY,
+      left:bubble.offsetLeft,
+      top:bubble.offsetTop,
+      width:bubble.offsetWidth,
+      height:bubble.offsetHeight
+    };
+    bubble.classList.add('resizing');
+    try{captureEl.setPointerCapture(ev.pointerId)}catch{}
+  }
+
+  function moveBubbleResize(ev){
+    if(!bubbleResizeState || ev.pointerId!==bubbleResizeState.pointerId) return;
+
+    const wr=workspace.getBoundingClientRect();
+    const margin=8;
+    const minW=300;
+    const minH=190;
+
+    const s=bubbleResizeState;
+    const dx=ev.clientX-s.startX;
+    const dy=ev.clientY-s.startY;
+
+    let left=s.left;
+    let top=s.top;
+    let width=s.width;
+    let height=s.height;
+
+    const resizeLeft=s.mode.includes('left');
+    const resizeRight=s.mode.includes('right');
+    const resizeTop=s.mode.includes('top');
+    const resizeBottom=s.mode.includes('bottom');
+
+    if(resizeRight){
+      width=clamp(s.width+dx,minW,Math.max(minW,wr.width-s.left-margin));
+    }
+
+    if(resizeBottom){
+      height=clamp(s.height+dy,minH,Math.max(minH,wr.height-s.top-margin));
+    }
+
+    if(resizeLeft){
+      const maxLeftShift=s.width-minW;
+      const minDx=margin-s.left;
+      const appliedDx=clamp(dx,minDx,maxLeftShift);
+      left=s.left+appliedDx;
+      width=s.width-appliedDx;
+    }
+
+    if(resizeTop){
+      const maxTopShift=s.height-minH;
+      const minDy=margin-s.top;
+      const appliedDy=clamp(dy,minDy,maxTopShift);
+      top=s.top+appliedDy;
+      height=s.height-appliedDy;
+    }
+
+    bubble.style.left=Math.round(left)+'px';
+    bubble.style.top=Math.round(top)+'px';
+    bubble.style.width=Math.round(width)+'px';
+    bubble.style.height=Math.round(height)+'px';
+
+    updateBubbleShape();
+  }
+
+  function endBubbleResize(ev){
+    if(!bubbleResizeState || ev.pointerId!==bubbleResizeState.pointerId) return;
+    try{bubbleResizeState.captureEl?.releasePointerCapture(ev.pointerId)}catch{}
+    bubbleResizeState=null;
+    bubble.classList.remove('resizing');
+    updateBubbleShape();
+  }
+
+  [
+    [bubbleResizeLeft,'left'],
+    [bubbleResizeRight,'right'],
+    [bubbleResizeTop,'top'],
+    [bubbleResizeBottom,'bottom'],
+    [bubbleResizeNW,'top-left'],
+    [bubbleResizeNE,'top-right'],
+    [bubbleResizeSW,'bottom-left'],
+    [bubbleResizeSE,'bottom-right']
+  ].forEach(([el,mode])=>{
+    el.addEventListener('pointerdown',ev=>startBubbleResize(ev,mode,el));
+    el.addEventListener('pointermove',moveBubbleResize);
+    el.addEventListener('pointerup',endBubbleResize);
+    el.addEventListener('pointercancel',resetBubblePointerStates);
+  });
+
+  // OCRやAIの文章量で内部レイアウトが変わっても三角形を追従
+  if('ResizeObserver' in window){
+    const bubbleObserver=new ResizeObserver(()=>updateBubbleShape());
+    bubbleObserver.observe(bubble);
+  }
+
+  window.addEventListener('resize',()=>{
+    if(!bubble.classList.contains('hidden')){
+      if(bubbleManual) clampBubbleInsideWorkspace();
+      else positionBubble(true);
+      updateBubbleShape();
+    }
+  });
+
+  function escapeHTML(s){
+    return String(s).replace(/[&<>"']/g,c=>({
+      '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+    }[c]));
+  }
+
+  function actionName(action){
+    return {
+      explain:'ということは',
+      analogy:'いいかえると',
+      summary:'つまり',
+      verify:'ほんとうに？',
+      understood:'わかった',
+      confused:'わからん'
+    }[action]||action;
+  }
+
+  function getSelectedBubbleText(){
+    const sel=window.getSelection();
+    if(!sel || sel.rangeCount===0 || sel.isCollapsed) return '';
+    const range=sel.getRangeAt(0);
+    const node=range.commonAncestorContainer;
+    const el=node.nodeType===Node.ELEMENT_NODE ? node : node.parentElement;
+    if(!el || !bubbleText.contains(el)) return '';
+    return sel.toString().replace(/\s+/g,' ').trim();
+  }
+
+  function promptFor(action, selectedText=''){
+    const original=state.originalText.trim();
+    const fullCurrent=state.currentText.trim();
+    const selected=(selectedText||'').trim();
+    const current=selected || fullCurrent;
+
+    const transformActions=['explain','analogy','summary','verify'];
+    const lastTransform=[...state.history].reverse().find(h=>transformActions.includes(h.action));
+    const previousAction=lastTransform?.action || state.lastTransformAction || 'explain';
+    const previousInput=lastTransform?.input || original;
+    const previousOutput=lastTransform?.output || fullCurrent;
+
+    const scopeNote = selected ? `\n\n【今回、読み手が反転選択した部分】\n${selected}\n\n今回はこの選択部分だけについて答えてください。選択されていない周囲の文章へ話を広げすぎないでください。` : '';
+    const curriculum=curriculumProfile();
+    const gradeAction=gradeActionDirective(action,currentGradeValue());
+
+    const base=`あなたは、文章を丁寧に説明する先生です。
+
+${curriculum}
+
+${gradeAction}
+
+大切なルール：
+- 言葉遣いは、丁寧で落ち着いた「です・ます」調にする。
+- もし選択範囲内にグラフや表があるときは、項目名、軸、数値、増減、比較関係が分かるように説明する。
+- 子ども扱いする話し方、幼児語、くだけすぎた言い方は使わない。
+- 難しい専門語や抽象語はできるだけ避ける。
+- 必要な専門語を使う場合は、現在の学年で読める表記にし、その場で短く意味をひらく。
+- 原文にある難しい漢字・熟語・表現を、そのままコピーして説明文に持ち込まない。
+- 同じ意味を保てるなら、漢語よりも日常的な和語や短い言い方を優先する。
+- 「〜において」「〜に関して」「〜を踏まえて」「〜に伴い」のような硬い表現は、対象学年で自然な短い言い方へ直す。
+- 元の文章にない事実を勝手に追加しない。
+- 矩形選択の内側にあるグラフ・表・図の内容は扱ってよい。
+- 選択範囲の外側にある写真・図・投稿・見出し・周辺画面の内容を推測しない。
+- 「この写真」「この図」「それ」などの参照先が選択文の中に無ければ、勝手に補わない。
+- 元の意味や大切な条件は変えない。
+- 対象学年は内部設定です。最終回答では学年、年齢、「小学生向け」「中学生向け」などに一切触れない。
+- 「小学5年生向けに説明します」「この学年では」「やさしく説明すると」のようなメタな前置きは禁止。
+- 学年に合わせて漢字・語彙・文章量を調整したことも説明しない。
+- Markdown、見出し、箇条書きは原則使わない。
+- 吹き出しにそのまま表示できる、自然で簡潔な返答本文だけを書く。`;
+
+    if(action==='understood'){
+      return `${base}
+
+これまでのやりとりのあと、読み手が「わかった」と伝えました。
+
+【最初の文章】
+${original}
+
+【現在の説明または選択部分】
+${current}
+${scopeNote}
+
+この「わかった」への返答として、そのやりとりに合った短く丁寧な返事をしてください。
+単なる「よかったです」だけではなく、必要なら今理解できた大事な点を一言だけ確認してもかまいません。
+新しい説明を長く始めたり、問題を出したり、次の行動を強要したりしないでください。
+自然な「です・ます」調で、1〜2文程度にしてください。`;
+    }
+
+    if(action==='confused'){
+      return `${base}
+
+これまでの説明を読んだあと、読み手が「わからん」と伝えました。
+
+【最初の文章】
+${original}
+
+【直前に押された説明ボタン】
+${actionName(previousAction)}
+
+【今回もう一度説明する対象】
+${selected || previousInput}
+
+【直前に出した説明】
+${previousOutput}
+${selected ? `\n【読み手が分からないと示した反転選択部分】\n${selected}` : ''}
+
+まず、分かりにくい説明になったことを丁寧に短く謝ってください。
+そのあと、「${actionName(previousAction)}」という同じ目的を、さきほどとは違う視点・違う説明の順序・違う具体例で、もう一度実行してください。
+
+重要：
+- ${selected ? '今回は反転選択された部分に焦点を当てて説明を作り直す。' : 'さきほどの説明文を単に言い換えるのではなく、一つ前の文章から説明を作り直す。'}
+- 何が難しかったかを勝手に決めつけない。
+- 語彙・漢字・熟語・文の構成・接続詞・表現技法は、現在の学年設定を厳密に守る。
+- ただし、学年設定そのものは本文に書かない。
+- 直前の説明に学年より難しい表現があった可能性も考え、より短い文・より具体的な語で作り直す。
+- 丁寧な「です・ます」調にする。
+- できるだけ具体的にしながらも、長くしすぎない。
+- 吹き出しにそのまま表示する返答だけを書く。`;
+    }
+
+    if(action==='explain'){
+      return `${base}
+
+読み手が、この文章を読んで「ということは？」とたずねた場面です。
+質問を復唱したり、「『ということは？』ですね。」のような前置きをしてはいけません。
+返答は必ず「ということは、」から始めてください。
+
+そのあと、先に書かれている内容の意味や解釈をひらき、文脈から無理なく導ける帰結や推測を一段だけ補って、理解しやすくしてください。
+単なる言い換えや要約にはしないでください。
+ただし、原文や文脈から根拠なく新しい事実を作ってはいけません。
+推測を含む場合は「〜と考えられます」「〜の可能性があります」など、推測であることが分かる丁寧な表現にしてください。
+
+対象の文章：
+${current}${scopeNote}`;
+    }
+
+    if(action==='analogy'){
+      return `${base}
+
+読み手が、この文章を読んで「いいかえると？」とたずねた場面です。
+質問を復唱したり、「『いいかえると？』ですね。」のような前置きをしてはいけません。
+返答は必ず「いいかえると、」から始めてください。
+
+同じ内容を保ったまま、別の表現に言いかえてください。
+より具体的な状況や具体例、身近なたとえを使ってもかまいません。
+ただし、元の文章にない新しい事実や因果関係を加えてはいけません。
+たとえを使う場合も、元の内容との対応関係が分かるようにしてください。
+
+対象の文章：
+${current}${scopeNote}`;
+    }
+
+    if(action==='summary'){
+      return `${base}
+
+読み手が、この文章を読んで「つまり？」とたずねました。
+質問を復唱せず、返答は必ず「つまり、」から始めてください。
+大切な意味・条件を残しながら短くまとめてください。
+
+対象の文章：
+${current}${scopeNote}`;
+    }
+
+    return `あなたは、文章の意味と事実関係を丁寧に検証する先生です。
+
+${curriculum}
+
+読み手が「ほんとうに？」とたずねました。
+このボタンでは、必ず次の2段階で考えてください。
+
+【最初にOCRで読んだ原文】
+${original}
+
+【現在の吹き出しの全文】
+${fullCurrent}
+
+${selected ? `【今回、検証したい反転選択部分】\n${selected}\n\n重要：この反転選択部分を新しい原文として扱ってはいけません。必ず最初にOCRで読んだ原文を基準に、この選択部分が正確かどうかを比較してください。` : ''}
+
+【その前に使われた質問】
+${actionName(previousAction)}
+
+【その質問をする前に表示されていた文章】
+${previousInput}
+
+第1段階「原文との比較」：
+${selected ? '反転選択された部分' : '現在の説明'}が、最初の原文の意味・条件・因果関係からずれていないか確認してください。
+ずれ、言いすぎ、誤解を招く省略があれば、どこが問題かを簡潔に示してください。
+
+第2段階「外部資料による事実確認」：
+Web検索ツールが利用できる場合は、最初の原文に含まれる主要な事実関係を、矩形内の情報だけで判断せず外部資料でも確認してください。
+検索では、できるだけ次の順に信頼性の高い資料を優先してください。
+1. 査読論文、学術誌、学会、大学・研究機関
+2. 国・自治体・公的研究機関、国際機関、公式統計、一次資料
+3. 辞書・事典・専門機関の解説
+4. 編集体制のある主要新聞社・通信社・公共放送
+複数の独立した資料で確認できる場合は、できるだけ照合してください。
+個人ブログ、SNS投稿、匿名まとめサイト、広告目的のページは、主要な根拠として使わないでください。
+
+外部資料が原文を支持する場合は、その点を分かりやすく補強してください。
+一部しか支持しない場合、資料によって見解が異なる場合、十分な資料が見つからない場合、原文と食い違う場合は、その不確かさを隠さず説明してください。
+「正しい／間違い」と単純化しすぎず、「確認できる」「おおむね支持される」「一部は確認できない」「資料と食い違う」など、証拠に応じた表現を使ってください。
+
+返答は次の順で、短い見出しを使ってください。
+原文との比較：
+外部資料での確認：
+まとめ：
+
+${selected ? '今回は反転選択された部分を中心に検証してください。ただし、外部資料との比較では、その部分に関係する最初の原文の事実関係を基準にしてください。' : ''}
+
+重要：
+- 検索していないのに「調べた」「資料で確認した」と書かない。
+- 出典URLを本文中に自分で作ったり推測したりしない。リンクはアプリ側が検索結果のメタデータから表示する。
+- 情報源の名前は本文中で自然に触れてよいが、URL一覧は本文に書かない。
+- 「うん」「ごめん」「〜なんだよ」など、くだけた言い方は使わない。
+- 丁寧な「です・ます」調にする。
+- 外部資料の内容が難しくても、その説明本文は必ず現在の学年設定までの漢字・熟語・語彙・文の長さ・接続表現・文章構成にひらいて書く。
+- ただし、その調整に使った学年・年齢・対象読者について本文では一切触れない。
+- 参照資料の正式名称やリンク自体はアプリ側で別に表示するため、本文で難しい機関名・論文名を無理に繰り返さない。
+- 出力前に学年制約をもう一度点検し、対象学年より難しい表現が残っていれば、同じ生成の中で書き直してから最終文だけ返す。`;
+  }
+
+  const providerModels = {
+    chromeai: [
+      ['chrome-gemini-nano','Gemini Nano（Chrome内蔵）']
+    ],
+    'gemini-free': [
+      ['gemini-2.5-flash-lite','Gemini 2.5 Flash-Lite（無料枠）']
+    ],
+    gemini: [
+      ['gemini-3.6-flash','Gemini 3.6 Flash'],
+      ['gemini-3.5-flash-lite','Gemini 3.5 Flash-Lite'],
+      ['gemini-2.5-flash','Gemini 2.5 Flash'],
+      ['gemini-2.5-flash-lite','Gemini 2.5 Flash-Lite']
+    ],
+    openai: [
+      ['gpt-5.6-luna','GPT-5.6 Luna（軽量）'],
+      ['gpt-5.6-terra','GPT-5.6 Terra'],
+      ['gpt-5.6-sol','GPT-5.6 Sol']
+    ]
+  };
+
+  function currentProvider(){
+    return providerSelect.value;
+  }
+
+  function currentKey(){
+    const p=currentProvider();
+    if(p==='gemini-free') return geminiFreeKey;
+    if(p==='gemini') return geminiKey;
+    if(p==='openai') return openAIKey;
+    return '';
+  }
+
+  function setCurrentKey(key){
+    const p=currentProvider();
+    if(p==='gemini-free') geminiFreeKey=key;
+    else if(p==='gemini') geminiKey=key;
+    else if(p==='openai') openAIKey=key;
+  }
+
+  function providerName(){
+    const p=currentProvider();
+    if(p==='chromeai') return 'Chrome内蔵AI';
+    if(p==='gemini-free') return 'Gemini無料枠';
+    if(p==='gemini') return 'Gemini';
+    return 'OpenAI';
+  }
+
+  function syncProviderUI(){
+    const p=currentProvider();
+    modelSelect.innerHTML=providerModels[p]
+      .map(([value,label])=>`<option value="${value}">${label}</option>`)
+      .join('');
+
+    const isChrome=p==='chromeai';
+    const isGeminiFree=p==='gemini-free';
+    const isGemini=p==='gemini' || isGeminiFree;
+
+    settingsTitle.textContent =
+      isChrome ? 'Chrome内蔵AI 設定' :
+      isGeminiFree ? 'Gemini 無料枠 設定' :
+      p==='gemini' ? 'Gemini 設定' : 'OpenAI 設定';
+
+    // Chrome内蔵AIはAPIキー不要
+    apiKeyInput.closest('.field').classList.toggle('hidden',isChrome);
+    modelSelect.closest('.field').classList.toggle('hidden',isChrome);
+
+    if(isGemini){
+      apiKeyLabel.textContent = isGeminiFree ? 'Gemini Free Tier API Key' : 'Gemini API Key';
+    }else if(p==='openai'){
+      apiKeyLabel.textContent='OpenAI API Key';
+    }
+
+    apiKeyInput.value='';
+    apiKeyInput.type='password';
+    toggleKey.textContent='表示';
+
+    const configured=isChrome || !!currentKey();
+    if(!isChrome){
+      apiKeyInput.placeholder = currentKey()
+        ? '設定済み（変更する場合だけ貼り付け）'
+        : (isGemini ? 'Google AI Studio のキーを貼り付け' : 'sk-...');
+    }
+
+    // Web検索の設定は通常Geminiだけに表示。
+    // 無料モードはAPI消費を抑えるため検索なし。
+    searchGroundingField.classList.toggle('hidden',p!=='gemini');
+
+    if(isChrome){
+      providerHelp.innerHTML=`
+        <b>完全無料・APIキー不要です。</b>
+        <div class="free-note">
+          Chromeに内蔵されたGemini Nanoで、この端末の中だけで文章を処理します。
+          初回だけAIモデルのダウンロードが必要です。100%まで終われば、このタブではAIセッションを使い回すため、
+          2回目以降のボタン操作は大幅に速くなります。以後はAPI料金がかかりません。
+        </div>
+        <div class="warning" style="margin-top:10px">
+          Chrome 148以降の対応PCが必要です。macOS 13以降、Windows 10/11などで、
+          十分な空き容量・メモリが必要です。利用できないPCではGemini無料枠を選んでください。
+          GitHub Pages（https://）で開く方法を推奨します。
+        </div>`;
+    }else if(isGeminiFree){
+      providerHelp.innerHTML=`
+        <b>Gemini APIのFree Tierを使います。</b>
+        <ol>
+          <li>Google AI Studioで、<b>課金を設定していないFree Tierプロジェクト</b>を用意します。</li>
+          <li>そのプロジェクトのAPI Keyを作成またはコピーします。</li>
+          <li>上の欄へ貼り付けます。</li>
+          <li>モデルは無料枠のある <b>Gemini 2.5 Flash-Lite</b> に固定しています。</li>
+        </ol>
+        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio の API Keys を開く ↗</a>
+        <div class="free-note">
+          「ほんとうに？」では外部資料検索も試します。検索利用枠やプロジェクト設定で検索できない場合は、
+          自動的に検索なしへ切り替え、最初の原文との比較だけを継続します。
+          無料枠の回数制限に達した場合は429になることがあります。
+        </div>`;
+    }else if(p==='gemini'){
+      providerHelp.innerHTML=`
+        <b>Gemini通常API</b>
+        <ol>
+          <li>Google AI StudioのAPI Keysを開きます。</li>
+          <li>利用するプロジェクトのAPI Keyをコピーします。</li>
+          <li>上の欄へ貼り付けて接続テストします。</li>
+        </ol>
+        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio の API Keys を開く ↗</a>`;
+    }else{
+      providerHelp.innerHTML=`
+        <b>OpenAI API</b>
+        <ol>
+          <li>OpenAI PlatformのAPI Keysを開きます。</li>
+          <li>API Keyを作成して上の欄へ貼り付けます。</li>
+        </ol>
+        <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">OpenAI API Keys を開く ↗</a>
+        <div class="warning" style="margin-top:10px">
+          ChatGPT Plus / Pro とOpenAI APIの料金は別です。
+        </div>`;
+    }
+
+    if(isChrome){
+      settingsState.textContent='「このタブで使う・接続テスト」を押すと、このPCで利用できるか確認します。';
+    }else{
+      settingsState.textContent = configured ? 'このタブには、このAIのキーが設定済みです。' : '';
+    }
+  }
+
+  function friendlyOpenAIError(res, data){
+    const msg = data?.error?.message || '';
+    const code = data?.error?.code || '';
+    const type = data?.error?.type || '';
+
+    if(
+      code === 'credit_balance_exhausted' ||
+      type === 'insufficient_quota' ||
+      /no credits remaining|credit balance|insufficient quota/i.test(msg)
+    ){
+      const e = new Error(
+        'OpenAI APIの残高がありません。ChatGPT Plus/Proとは別に、OpenAI PlatformのBillingでAPIクレジットが必要です。'
+      );
+      e.kind='billing';
+      return e;
+    }
+    if(res.status===401){
+      const e=new Error('OpenAI API Keyが認証されませんでした。キーを確認してください。');
+      e.kind='auth'; return e;
+    }
+    if(res.status===429){
+      const e=new Error('OpenAI APIから429が返りました。残高、利用上限、レート制限を確認してください。');
+      e.kind='rate'; return e;
+    }
+    return new Error(msg || `OpenAI API: HTTP ${res.status}`);
+  }
+
+  function friendlyGeminiError(res,data){
+    const msg =
+      data?.error?.message ||
+      data?.message ||
+      '';
+
+    if(res.status===400 && /api key|key/i.test(msg)){
+      const e=new Error('Gemini API Keyが正しくないか、このGemini APIで使えないキーです。Google AI Studioで作成したキーを確認してください。');
+      e.kind='auth'; return e;
+    }
+    if(res.status===401 || res.status===403){
+      const e=new Error('Gemini APIへの認証または権限で拒否されました。Google AI StudioのAPI Keyとプロジェクト設定を確認してください。');
+      e.kind='auth'; return e;
+    }
+    if(res.status===429){
+      const e=new Error('Gemini APIの現在の利用上限に達しました。無料枠では時間または日単位の上限があり、上限を超えると429になります。');
+      e.kind='rate'; return e;
+    }
+    return new Error(msg || `Gemini API: HTTP ${res.status}`);
+  }
+
+  function promptWithVisualContext(action, selectedText=''){
+    return `${promptFor(action, selectedText)}
+
+【重要：回答に使ってよい情報の範囲】
+回答内容の根拠にしてよいのは、ユーザーが最初に矩形選択した範囲からOCRした文章と、
+吹き出し内で反転選択された文字列だけです。
+
+選択範囲の切り抜き画像が添付される場合がありますが、画像は次の目的にだけ使ってください。
+- OCRで読み間違えた文字を確認する
+- 数式、分数、指数、添字、平方根、数学記号などの文字構造を正しく読む
+- 矩形内に含まれるグラフ、表、図、座標軸、凡例、数値ラベル、見出し、項目名、単位、矢印などを正しく読み取る
+- グラフや表の中で、どの数値や項目がどこと対応しているかを確認する
+
+ただし、画像から読み取ってよいのは、あくまでユーザーが矩形選択した範囲の中にある
+文章・数式・グラフ・表・図の内容だけです。
+
+画像に写っている写真・人物・商品・周辺UI・背景・見出し・サムネイルなどを、
+回答内容の根拠として使ってはいけません。
+選択範囲の外側の画面を見たものとして答えてはいけません。
+画像から新しい出来事・人物関係・事実関係を推測してはいけません。
+
+文章中に「この写真」「この図」「それ」「上記」など、
+選択範囲の外側を参照している表現があっても、その参照先を推測しないでください。
+選択された文章だけでは判断できない場合は、
+「選択された文章だけでは、その内容までは分かりません」のように明示してください。
+
+数式がある場合も、画像は式を正確に読むためだけに使い、
+式の意味の説明はOCRされた文章と、その式の記述だけを根拠にしてください。`;
+  }
+
+  function structuredVisualLikeText(text){
+    const s=(text||'').trim();
+    if(!s) return false;
+    return /[=＋+\-−×÷√∫∑Σπθ∞≠≤≥<>^²³₀₁₂₃₄₅₆₇₈₉%％]|\\b(?:sin|cos|tan|log|ln|exp|lim|dx|dy|x|y)\\b|数式|方程式|ベクトル|内積|外積|行列|関数|平方根|分数|微分|積分|グラフ|表|図|凡例|項目|単位|割合|推移|比較|年度|年齢|人数|売上|温度|回数|平均|中央値|最大|最小|軸|横軸|縦軸|系列|散布図|棒グラフ|折れ線|円グラフ/i.test(s);
+  }
+
+  function shouldAttachSelectionImage(selectedText=''){
+    // 吹き出し内の一部分を反転した場合は、その文字だけを扱う。
+    // 元の矩形画像を添付すると、選択外の情報を混ぜる原因になるため送らない。
+    if((selectedText||'').trim()) return false;
+
+    // 一度AI変換した後は、現在の吹き出し文章だけを対象にする。
+    // 元の矩形画像は最初の原文のものなので再送しない。
+    if((state.history||[]).length>0) return false;
+
+    // 初回の原文に、数式・グラフ・表・図らしい要素がある場合だけ、
+    // 切り抜き画像を読み取り補助として添付する。
+    return hasSelectionImage() && structuredVisualLikeText(state.originalText);
+  }
+
+  function hasSelectionImage(){
+    return !!selectedCropCanvas && !!selectedCropDataUrl;
+  }
+
+  function geminiImagePart(){
+    if(!selectedCropDataUrl) return null;
+    const comma=selectedCropDataUrl.indexOf(',');
+    if(comma<0) return null;
+    return {
+      inline_data:{
+        mime_type:'image/png',
+        data:selectedCropDataUrl.slice(comma+1)
+      }
+    };
+  }
+
+  function chromeAIOptions(){
+    return {
+      expectedInputs:[
+        {type:'text',languages:['ja']},
+        {type:'image'}
+      ],
+      expectedOutputs:[{type:'text',languages:['ja']}]
+    };
+  }
+
+  async function chromeAIAvailability(){
+    if(!('LanguageModel' in window)){
+      const e=new Error('このChromeでは内蔵AIのPrompt APIを利用できません。Chromeを最新版に更新するか、Gemini無料枠を選んでください。');
+      e.kind='unsupported';
+      throw e;
+    }
+    try{
+      return await LanguageModel.availability(chromeAIOptions());
+    }catch(err){
+      const e=new Error('Chrome内蔵AIを確認できませんでした。GitHub Pages（https://）で開き、対応するChromeでお試しください。');
+      e.kind='unsupported';
+      throw e;
+    }
+  }
+
+  async function getChromeAISession(onProgress){
+    if(chromeAISession) return chromeAISession;
+    if(chromeAIInitPromise) return chromeAIInitPromise;
+
+    chromeAIInitPromise=(async()=>{
+      const availability=await chromeAIAvailability();
+
+      if(availability==='unavailable'){
+        const e=new Error('このPCではChrome内蔵AIを利用できません。Gemini無料枠を選んでください。');
+        e.kind='unsupported';
+        throw e;
+      }
+
+      const opts={
+        ...chromeAIOptions(),
+        monitor(m){
+          m.addEventListener('downloadprogress',e=>{
+            if(onProgress) onProgress(Math.round((e.loaded||0)*100));
+          });
+        }
+      };
+
+      const session=await LanguageModel.create(opts);
+      chromeAISession=session;
+      return session;
+    })();
+
+    try{
+      return await chromeAIInitPromise;
+    }finally{
+      chromeAIInitPromise=null;
+    }
+  }
+
+  async function callChromeAI(action, selectedText=''){
+    const session=await getChromeAISession(p=>{
+      if(working){
+        bubbleText.innerHTML=
+          `<span class="loading-row"><span class="spinner"></span>初回だけ無料AIを準備中… ${p}%</span>`;
+      }
+    });
+
+    const promptText=promptWithVisualContext(action, selectedText);
+
+    // 数式を含む可能性があるので、矩形画像そのものをAIへ渡す。
+    const multimodalPrompt = shouldAttachSelectionImage(selectedText)
+      ? [{
+          role:'user',
+          content:[
+            {type:'text',value:promptText},
+            {type:'image',value:selectedCropCanvas}
+          ]
+        }]
+      : promptText;
+
+    if(typeof session.promptStreaming==='function'){
+      let full='';
+      const stream=session.promptStreaming(multimodalPrompt);
+      for await (const chunk of stream){
+        full += String(chunk||'');
+        bubbleText.textContent=full;
+      }
+      if(!full.trim()) throw new Error('Chrome内蔵AIから文章が返りませんでした。');
+      if(action==='verify'){
+        return {
+          text:full.trim(),
+          sources:[],
+          citations:[],
+          searched:false,
+          searchNote:'Chrome内蔵AIは端末内で動作するため、外部サイトの検索は行っていません。外部資料まで確認する場合は、設定でGeminiまたはOpenAIを選択してください。'
+        };
+      }
+      return full.trim();
+    }
+
+    const text=await session.prompt(multimodalPrompt);
+    if(!text || !String(text).trim()) throw new Error('Chrome内蔵AIから文章が返りませんでした。');
+    if(action==='verify'){
+      return {
+        text:String(text).trim(),
+        sources:[],
+        citations:[],
+        searched:false,
+        searchNote:'Chrome内蔵AIは端末内で動作するため、外部サイトの検索は行っていません。外部資料まで確認する場合は、設定でGeminiまたはOpenAIを選択してください。'
+      };
+    }
+    return String(text).trim();
+  }
+
+  async function testChromeAIConnection(){
+    const availability=await chromeAIAvailability();
+
+    if(availability==='available'){
+      settingsState.textContent='Chrome内蔵AIは準備済みです。セッションを起動しています…';
+    }else if(availability==='downloadable'){
+      settingsState.textContent='初回だけAIモデルをダウンロードします…';
+    }else if(availability==='downloading'){
+      settingsState.textContent='AIモデルのダウンロードを続けています…';
+    }
+
+    const session=await getChromeAISession(p=>{
+      settingsState.textContent=`初回だけAIモデルを準備しています… ${p}%`;
+    });
+
+    const text=await session.prompt('日本語で「接続OK」とだけ答えてください。');
+    return String(text||'接続OK').trim();
+  }
+
+  async function resetChromeAISession(){
+    try{
+      chromeAISession?.destroy();
+    }catch{}
+    chromeAISession=null;
+    chromeAIInitPromise=null;
+  }
+
+  async function testGeminiFreeConnection(){
+    if(!geminiFreeKey) throw new Error('Gemini Free Tier API Keyを入力してください。');
+    const url='https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent';
+    const res=await fetch(url,{
+      method:'POST',
+      headers:{
+        'x-goog-api-key':geminiFreeKey,
+        'Content-Type':'application/json'
+      },
+      body:JSON.stringify({
+        contents:[{role:'user',parts:[{text:'接続確認です。「接続OK」とだけ返してください。'}]}],
+        generationConfig:{temperature:0}
+      })
+    });
+    const raw=await res.text();
+    let data;
+    try{data=JSON.parse(raw)}catch{data={error:{message:raw}}}
+    if(!res.ok) throw friendlyGeminiError(res,data);
+    return extractGeminiText(data);
+  }
+
+  async function callGeminiFree(action, selectedText=''){
+    if(!geminiFreeKey){
+      openSettings('Gemini Free Tier API Keyを入力してください。');
+      throw new Error('API Key未設定');
+    }
+
+    const url='https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent';
+
+    const makeBody=(withSearch=false)=>({
+      contents:[{
+        role:'user',
+        parts:[
+          {text:promptWithVisualContext(action, selectedText)},
+          ...(shouldAttachSelectionImage(selectedText) && geminiImagePart() ? [geminiImagePart()] : [])
+        ]
+      }],
+      generationConfig:{temperature:action==='verify'?0.1:0.35},
+      ...(action==='verify' && withSearch ? {tools:[{google_search:{}}]} : {})
+    });
+
+    async function request(body){
+      const res=await fetch(url,{
+        method:'POST',
+        headers:{
+          'x-goog-api-key':geminiFreeKey,
+          'Content-Type':'application/json'
+        },
+        body:JSON.stringify(body)
+      });
+      const raw=await res.text();
+      let data;
+      try{data=JSON.parse(raw)}catch{data={error:{message:raw}}}
+      return {res,data};
+    }
+
+    if(action==='verify'){
+      let {res,data}=await request(makeBody(true));
+
+      // Free Tierやプロジェクト設定によって検索が使えない場合は、
+      // 原文照合だけは継続し、検索できなかったことを明示する。
+      if(!res.ok && [400,403,429].includes(res.status)){
+        const firstError=data?.error?.message || `HTTP ${res.status}`;
+        ({res,data}=await request(makeBody(false)));
+        if(!res.ok) throw friendlyGeminiError(res,data);
+        return {
+          text:extractGeminiText(data),
+          sources:[],
+          citations:[],
+          searched:false,
+          searchNote:'外部資料の検索は実行できませんでした。Geminiの検索利用枠またはプロジェクト設定をご確認ください。原文との比較は実行しています。'
+        };
+      }
+
+      if(!res.ok) throw friendlyGeminiError(res,data);
+      return extractGeminiResult(data);
+    }
+
+    const {res,data}=await request(makeBody(false));
+    if(!res.ok) throw friendlyGeminiError(res,data);
+    return extractGeminiText(data);
+  }
+
+  async function testOpenAIConnection(){
+    if(!openAIKey) throw new Error('OpenAI API Keyを入力してください。');
+    const body={
+      model:modelSelect.value,
+      reasoning:{effort:'low'},
+      input:'接続確認です。「接続OK」とだけ返してください。'
+    };
+    const res=await fetch('https://api.openai.com/v1/responses',{
+      method:'POST',
+      headers:{
+        'Authorization':`Bearer ${openAIKey}`,
+        'Content-Type':'application/json'
+      },
+      body:JSON.stringify(body)
+    });
+    const raw=await res.text();
+    let data;
+    try{data=JSON.parse(raw)}catch{data={error:{message:raw}}}
+    if(!res.ok) throw friendlyOpenAIError(res,data);
+    return extractOpenAIText(data);
+  }
+
+  async function testGeminiConnection(){
+    if(!geminiKey) throw new Error('Gemini API Keyを入力してください。');
+
+    const url=`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelSelect.value)}:generateContent`;
+    const res=await fetch(url,{
+      method:'POST',
+      headers:{
+        'x-goog-api-key':geminiKey,
+        'Content-Type':'application/json'
+      },
+      body:JSON.stringify({
+        contents:[{
+          role:'user',
+          parts:[{text:'接続確認です。「接続OK」とだけ返してください。'}]
+        }],
+        generationConfig:{
+          temperature:0
+        }
+      })
+    });
+
+    const raw=await res.text();
+    let data;
+    try{data=JSON.parse(raw)}catch{data={error:{message:raw}}}
+    if(!res.ok) throw friendlyGeminiError(res,data);
+    return extractGeminiText(data);
+  }
+
+  async function testAIConnection(){
+    const p=currentProvider();
+    if(p==='chromeai') return testChromeAIConnection();
+    if(p==='gemini-free') return testGeminiFreeConnection();
+    if(p==='gemini') return testGeminiConnection();
+    return testOpenAIConnection();
+  }
+
+  async function callOpenAI(action, selectedText=''){
+    if(!openAIKey){
+      openSettings('OpenAI API Keyを入力してください。');
+      throw new Error('API Key未設定');
+    }
+
+    const body={
+      model:modelSelect.value,
+      reasoning:{effort:'low'},
+      input: shouldAttachSelectionImage(selectedText)
+        ? [{
+            role:'user',
+            content:[
+              {type:'input_text',text:promptWithVisualContext(action, selectedText)},
+              {type:'input_image',image_url:selectedCropDataUrl,detail:'high'}
+            ]
+          }]
+        : promptWithVisualContext(action, selectedText)
+    };
+    if(action==='verify') body.tools=[{type:'web_search'}];
+
+    const res=await fetch('https://api.openai.com/v1/responses',{
+      method:'POST',
+      headers:{
+        'Authorization':`Bearer ${openAIKey}`,
+        'Content-Type':'application/json'
+      },
+      body:JSON.stringify(body)
+    });
+
+    const raw=await res.text();
+    let data;
+    try{data=JSON.parse(raw)}catch{data={error:{message:raw}}}
+    if(!res.ok) throw friendlyOpenAIError(res,data);
+    if(action==='verify') return extractOpenAIResult(data);
+    return extractOpenAIText(data);
+  }
+
+  async function geminiRequest(body){
+    const url=`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelSelect.value)}:generateContent`;
+    const res=await fetch(url,{
+      method:'POST',
+      headers:{
+        'x-goog-api-key':geminiKey,
+        'Content-Type':'application/json'
+      },
+      body:JSON.stringify(body)
+    });
+
+    const raw=await res.text();
+    let data;
+    try{data=JSON.parse(raw)}catch{data={error:{message:raw}}}
+    return {res,data};
+  }
+
+  async function callGemini(action, selectedText=''){
+    if(!geminiKey){
+      openSettings('Gemini API Keyを入力してください。');
+      throw new Error('API Key未設定');
+    }
+
+    const makeBody=(withSearch=false)=>{
+      const body={
+        contents:[{
+          role:'user',
+          parts:[
+            {text:promptWithVisualContext(action, selectedText)},
+            ...(shouldAttachSelectionImage(selectedText) && geminiImagePart() ? [geminiImagePart()] : [])
+          ]
+        }],
+        generationConfig:{
+          temperature: action==='verify' ? 0.1 : 0.35
+        }
+      };
+
+      if(action==='verify' && withSearch){
+        body.tools=[{google_search:{}}];
+      }
+      return body;
+    };
+
+    // 「ほんとうに？」では検索対応Geminiなら自動的にGoogle Search groundingを試す。
+    const wantSearch = action==='verify';
+
+    let {res,data}=await geminiRequest(makeBody(wantSearch));
+
+    if(wantSearch && !res.ok && [400,403,429].includes(res.status)){
+      console.warn('Gemini grounding unavailable. Retrying verify without web search.');
+      ({res,data}=await geminiRequest(makeBody(false)));
+
+      if(!res.ok) throw friendlyGeminiError(res,data);
+
+      return {
+        text:extractGeminiText(data),
+        sources:[],
+        citations:[],
+        searched:false,
+        searchNote:'外部資料の検索を利用できなかったため、今回は最初の原文との比較とAIの既知情報の範囲で確認しています。'
+      };
+    }
+
+    if(!res.ok) throw friendlyGeminiError(res,data);
+    if(action==='verify') return extractGeminiResult(data);
+    return extractGeminiText(data);
+  }
+
+  async function callAI(action, selectedText=''){
+    const p=currentProvider();
+    if(p==='chromeai') return callChromeAI(action, selectedText);
+    if(p==='gemini-free') return callGeminiFree(action, selectedText);
+    if(p==='gemini') return callGemini(action, selectedText);
+    return callOpenAI(action, selectedText);
+  }
+
+  function safeHttpUrl(value){
+    try{
+      const u=new URL(String(value||''));
+      if(u.protocol==='http:' || u.protocol==='https:') return u.href;
+    }catch(_e){}
+    return '';
+  }
+
+  function sourceKind(url='',title=''){
+    let host='';
+    try{host=new URL(url).hostname.toLowerCase()}catch(_e){}
+    const hay=(host+' '+String(title||'')).toLowerCase();
+
+    if(
+      /doi\.org|pubmed|ncbi\.nlm\.nih\.gov|jstage\.jst\.go\.jp|nature\.com|science\.org|springer\.com|sciencedirect\.com|wiley\.com|tandfonline\.com|cambridge\.org|oup\.com|ac\.jp|edu$/.test(hay)
+    ) return '学術・大学';
+
+    if(
+      /\.go\.jp|\.gov|who\.int|oecd\.org|un\.org|unesco\.org|worldbank\.org|jst\.go\.jp|riken\.jp|aist\.go\.jp|stat\.go\.jp|mext\.go\.jp|mhlw\.go\.jp|meti\.go\.jp|cao\.go\.jp/.test(hay)
+    ) return '公的機関';
+
+    if(
+      /reuters\.com|apnews\.com|bbc\.com|bbc\.co\.uk|nhk\.or\.jp|nikkei\.com|asahi\.com|yomiuri\.co\.jp|mainichi\.jp|kyodonews\.jp|jiji\.com/.test(hay)
+    ) return '報道';
+
+    if(
+      /dictionary|britannica|kotobank|japanknowledge|weblio|goo\.ne\.jp|merriam-webster|oxfordreference/.test(hay)
+    ) return '辞書・事典';
+
+    return 'Web資料';
+  }
+
+  function normalizeAIResult(value){
+    if(typeof value==='string'){
+      return {
+        text:value,
+        sources:[],
+        citations:[],
+        searched:false,
+        searchNote:''
+      };
+    }
+    return {
+      text:String(value?.text||'').trim(),
+      sources:Array.isArray(value?.sources)?value.sources:[],
+      citations:Array.isArray(value?.citations)?value.citations:[],
+      searched:!!value?.searched,
+      searchNote:String(value?.searchNote||'')
+    };
+  }
+
+  function extractOpenAIResult(data){
+    let text='';
+    const sources=[];
+    const sourceMap=new Map();
+    const citations=[];
+
+    function registerSource(url,title=''){
+      const safe=safeHttpUrl(url);
+      if(!safe) return -1;
+      if(sourceMap.has(safe)) return sourceMap.get(safe);
+      const index=sources.length;
+      sources.push({
+        url:safe,
+        title:String(title||safe),
+        kind:sourceKind(safe,title)
+      });
+      sourceMap.set(safe,index);
+      return index;
+    }
+
+    for(const item of (data.output||[])){
+      if(item.type!=='message') continue;
+      for(const c of (item.content||[])){
+        if(!((c.type==='output_text'||c.type==='text') && typeof c.text==='string')) continue;
+
+        const offset=text.length;
+        if(text) text+='\n';
+        const blockOffset=text.length;
+        text+=c.text;
+
+        for(const ann of (c.annotations||[])){
+          const nested=ann?.url_citation||{};
+          const url=ann?.url || nested?.url;
+          const title=ann?.title || nested?.title || url;
+          const si=registerSource(url,title);
+          if(si<0) continue;
+
+          const start=Number.isFinite(ann?.start_index) ? ann.start_index :
+                      Number.isFinite(nested?.start_index) ? nested.start_index : null;
+          const end=Number.isFinite(ann?.end_index) ? ann.end_index :
+                    Number.isFinite(nested?.end_index) ? nested.end_index : null;
+
+          if(end!==null){
+            citations.push({
+              start:start===null ? Math.max(0,end-1)+blockOffset : start+blockOffset,
+              end:end+blockOffset,
+              sourceIndices:[si]
+            });
+          }
+        }
+      }
+    }
+
+    if(!text && typeof data.output_text==='string') text=data.output_text.trim();
+
+    return {
+      text:text.trim(),
+      sources,
+      citations,
+      searched:sources.length>0,
+      searchNote:sources.length ? '' : 'ウェブ検索は呼び出されましたが、表示できる参照URLを取得できませんでした。'
+    };
+  }
+
+  function extractGeminiResult(data, searchNote=''){
+    const text=extractGeminiText(data);
+    const sources=[];
+    const sourceMap=new Map();
+    const chunkToSource=[];
+    const citations=[];
+
+    function registerSource(url,title=''){
+      const safe=safeHttpUrl(url);
+      if(!safe) return -1;
+      if(sourceMap.has(safe)) return sourceMap.get(safe);
+      const index=sources.length;
+      sources.push({
+        url:safe,
+        title:String(title||safe),
+        kind:sourceKind(safe,title)
+      });
+      sourceMap.set(safe,index);
+      return index;
+    }
+
+    const candidate=data?.candidates?.[0];
+    const metadata=candidate?.groundingMetadata || candidate?.grounding_metadata || {};
+    const chunks=metadata?.groundingChunks || metadata?.grounding_chunks || [];
+
+    chunks.forEach((chunk,chunkIndex)=>{
+      const web=chunk?.web;
+      const uri=web?.uri || web?.url;
+      const title=web?.title || uri;
+      chunkToSource[chunkIndex]=registerSource(uri,title);
+    });
+
+    const supports=metadata?.groundingSupports || metadata?.grounding_supports || [];
+    for(const support of supports){
+      const segment=support?.segment||{};
+      const end=Number.isFinite(segment?.endIndex) ? segment.endIndex :
+                Number.isFinite(segment?.end_index) ? segment.end_index : null;
+      const start=Number.isFinite(segment?.startIndex) ? segment.startIndex :
+                  Number.isFinite(segment?.start_index) ? segment.start_index : null;
+      const idxs=support?.groundingChunkIndices || support?.grounding_chunk_indices || [];
+      const sourceIndices=[...new Set(
+        idxs.map(i=>chunkToSource[i]).filter(i=>Number.isInteger(i) && i>=0)
+      )];
+      if(end!==null && sourceIndices.length){
+        citations.push({
+          start:start===null ? Math.max(0,end-1) : start,
+          end,
+          sourceIndices
+        });
+      }
+    }
+
+    return {
+      text,
+      sources,
+      citations,
+      searched:sources.length>0,
+      searchNote
+    };
+  }
+
+  function sourceLinksHTML(sourceIndices,sources){
+    const unique=[...new Set(sourceIndices||[])].filter(i=>sources[i]);
+    if(!unique.length) return '';
+    return unique.map(i=>{
+      const s=sources[i];
+      return `<a class="verify-citation verification-outbound" href="${escapeHTML(s.url)}" data-url="${escapeHTML(s.url)}" title="${escapeHTML(s.title)}">[${i+1}]</a>`;
+    }).join('');
+  }
+
+  function citedTextHTML(text,citations,sources){
+    if(!citations?.length){
+      return escapeHTML(text).replace(/\n/g,'<br>');
+    }
+
+    const grouped=new Map();
+    for(const c of citations){
+      const end=Math.max(0,Math.min(text.length,Number(c.end)||0));
+      if(!grouped.has(end)) grouped.set(end,[]);
+      grouped.get(end).push(...(c.sourceIndices||[]));
+    }
+
+    const ends=[...grouped.keys()].sort((a,b)=>a-b);
+    let cursor=0;
+    let out='';
+
+    for(const end of ends){
+      if(end<cursor) continue;
+      out+=escapeHTML(text.slice(cursor,end)).replace(/\n/g,'<br>');
+      out+=sourceLinksHTML(grouped.get(end),sources);
+      cursor=end;
+    }
+    out+=escapeHTML(text.slice(cursor)).replace(/\n/g,'<br>');
+    return out;
+  }
+
+  function verificationResultHTML(result){
+    const r=normalizeAIResult(result);
+    let html=`<div class="verification-answer">${citedTextHTML(r.text,r.citations,r.sources)}</div>`;
+
+    if(r.sources.length){
+      html+='<div class="verification-sources">';
+      html+='<div class="verification-sources-title">参照資料</div>';
+      r.sources.forEach((s,i)=>{
+        let host='';
+        try{host=new URL(s.url).hostname.replace(/^www\./,'')}catch(_e){}
+        html+=`<div class="verification-source">
+          <div class="verification-source-number">${i+1}</div>
+          <div class="verification-source-main">
+            <a class="verification-source-link verification-outbound" href="${escapeHTML(s.url)}" data-url="${escapeHTML(s.url)}">${escapeHTML(s.title||host||s.url)}</a>
+            <div class="verification-source-meta">
+              <span class="source-kind">${escapeHTML(s.kind||'Web資料')}</span>
+              ${host ? `<span>${escapeHTML(host)}</span>` : ''}
+            </div>
+          </div>
+        </div>`;
+      });
+      html+='</div>';
+    }
+
+    if(r.searchNote){
+      html+=`<div class="verification-search-note">${escapeHTML(r.searchNote)}</div>`;
+    }
+
+    return html;
+  }
+
+  function bindVerificationLinks(){
+    bubbleText.querySelectorAll('.verification-outbound').forEach(a=>{
+      a.addEventListener('click',ev=>{
+        ev.preventDefault();
+        ev.stopPropagation();
+        const url=safeHttpUrl(a.dataset.url || a.getAttribute('href'));
+        if(!url) return;
+        const w=window.open(
+          url,
+          '_blank',
+          'noopener,noreferrer,width=1100,height=800,resizable=yes,scrollbars=yes'
+        );
+        if(w) try{w.opener=null}catch(_e){}
+      });
+    });
+  }
+
+  async function replaceBubbleResult(result){
+    bubbleText.classList.remove('swap-in');
+    bubbleText.classList.add('swap-out');
+    await wait(170);
+    bubbleText.innerHTML=verificationResultHTML(result);
+    bindVerificationLinks();
+    bubbleText.classList.remove('swap-out');
+    void bubbleText.offsetWidth;
+    bubbleText.classList.add('swap-in');
+    await wait(340);
+    bubbleText.classList.remove('swap-in');
+  }
+
+  function extractOpenAIText(data){
+    if(typeof data.output_text==='string' && data.output_text.trim()){
+      return data.output_text.trim();
+    }
+    const out=[];
+    for(const item of (data.output||[])){
+      if(item.type==='message'){
+        for(const c of (item.content||[])){
+          if((c.type==='output_text'||c.type==='text') && c.text) out.push(c.text);
+        }
+      }
+    }
+    if(out.length) return out.join('\n').trim();
+    throw new Error('OpenAIの返答本文を取得できませんでした。');
+  }
+
+  function extractGeminiText(data){
+    const out=[];
+    for(const candidate of (data.candidates||[])){
+      for(const part of (candidate?.content?.parts||[])){
+        if(typeof part?.text==='string' && part.text.trim()) out.push(part.text);
+      }
+    }
+    if(out.length) return out.join('\n').trim();
+
+    const reason=data?.candidates?.[0]?.finishReason;
+    if(reason) throw new Error('Geminiから文章が返りませんでした。終了理由: '+reason);
+    throw new Error('Geminiの返答本文を取得できませんでした。');
+  }
+
+  actionButtons.forEach(btn=>{
+    // ボタンを押すとテキスト選択が消えることがあるため、pointerdownで先に保存する。
+    btn.addEventListener('pointerdown',()=>{
+      pendingBubbleSelection=getSelectedBubbleText();
+    });
+
+    btn.addEventListener('click',async()=>{
+      const action=btn.dataset.action;
+      if(working || !state.currentText) return;
+
+      const selectedText=(pendingBubbleSelection || getSelectedBubbleText()).trim();
+      pendingBubbleSelection='';
+      const input=selectedText || state.currentText;
+      working=true;
+      setButtonsDisabled(true);
+      if(currentProvider()==='chromeai' && !chromeAISession){
+        bubbleText.innerHTML=`<span class="loading-row"><span class="spinner"></span>初回だけ無料AIを準備しています…</span>`;
+      }else{
+        bubbleText.innerHTML=`<span class="loading-row"><span class="spinner"></span>${escapeHTML(action==='verify' ? '原文と外部資料を確認しています' : actionName(action))}…</span>`;
+      }
+
+      try{
+        const rawOutput=await callAI(action, selectedText);
+        const result=normalizeAIResult(rawOutput);
+        const output=result.text;
+
+        state.currentText=output;
+        state.history.push({
+          action,
+          input,
+          output,
+          sources:result.sources,
+          searched:result.searched,
+          time:Date.now(),
+          provider:providerName(),
+          model:currentModelLabel(),
+          grade_value:currentGradeValue(),
+          grade_label:currentGradeLabel()
+        });
+
+        // 「わかった」「わからん」は説明命令ではないので、
+        // 次の「わからん」で参照する直前命令を上書きしない。
+        if(['explain','analogy','summary','verify'].includes(action)){
+          state.lastTransformAction=action;
+        }
+
+        const sourceSummary=result.sources.length
+          ? `参照資料: ${result.sources.map(s=>s.title||s.url).join(' / ')}`
+          : '';
+        const extra=[
+          selectedText ? '吹き出し内の反転選択部分のみを対象' : '',
+          action==='verify' ? (result.searched ? '外部資料検索あり' : '外部資料検索なし') : '',
+          sourceSummary
+        ].filter(Boolean).join(' | ');
+
+        logInteraction('ai',actionName(action),input,output,extra,selectedText);
+
+        if(action==='verify'){
+          await replaceBubbleResult(result);
+        }else if(currentProvider()==='chromeai'){
+          bubbleText.textContent=output;
+          bubbleText.classList.remove('swap-out','swap-in');
+        }else{
+          await replaceBubbleText(output);
+        }
+      }catch(e){
+        console.error(e);
+        if(e.message!=='API Key未設定'){
+          if(e.kind==='billing'){
+            await replaceBubbleText('OpenAI API Keyは届いていますが、API残高がありません。\n\n⚙ 設定でGeminiに切り替えることもできます。');
+          }else{
+            const aiName=providerName();
+            await replaceBubbleText(aiName+'を利用できませんでした。\n\n'+e.message);
+          }
+        }
+      }finally{
+        working=false;
+        setButtonsDisabled(!state.originalText);
+      }
+    });
+  });
+
+  function openSettings(message=''){
+    settingsState.textContent=message;
+    modal.classList.remove('hidden');
+    setTimeout(()=>apiKeyInput.focus(),50);
+  }
+  function closeSettingsModal(){
+    modal.classList.add('hidden');
+  }
+
+  providerSelect.addEventListener('change',syncProviderUI);
+  syncProviderUI();
+  updateGradeUI();
+
+  gradeSlider.addEventListener('input',()=>{
+    explanationGrade=Number(gradeSlider.value);
+    try{localStorage.setItem(GRADE_STORAGE_KEY,String(explanationGrade))}catch(_e){}
+    updateGradeUI();
+    settingsState.textContent=`説明学年：${currentGradeLabel()} に設定しました。`;
+  });
+
+  helpBtn.addEventListener('click',()=>{
+    helpModal.classList.remove('hidden');
+  });
+  closeHelp.addEventListener('click',()=>{
+    helpModal.classList.add('hidden');
+  });
+  helpModal.addEventListener('click',ev=>{
+    if(ev.target===helpModal) helpModal.classList.add('hidden');
+  });
+
+  qrBtn.addEventListener('click',()=>{
+    qrModal.classList.remove('hidden');
+  });
+  closeQr.addEventListener('click',()=>{
+    qrModal.classList.add('hidden');
+  });
+  qrModal.addEventListener('click',ev=>{
+    if(ev.target===qrModal) qrModal.classList.add('hidden');
+  });
+
+  settingsBtn.addEventListener('click',()=>openSettings());
+  closeSettings.addEventListener('click',closeSettingsModal);
+  modal.addEventListener('click',ev=>{
+    if(ev.target===modal) closeSettingsModal();
+  });
+  document.addEventListener('keydown',ev=>{
+    if(ev.key==='Escape'){
+      if(!helpModal.classList.contains('hidden')){
+        helpModal.classList.add('hidden');
+      }else if(!qrModal.classList.contains('hidden')){
+        qrModal.classList.add('hidden');
+      }else if(!modal.classList.contains('hidden')){
+        closeSettingsModal();
+      }
+    }
+  });
+
+  toggleKey.addEventListener('click',()=>{
+    const show=apiKeyInput.type==='password';
+    apiKeyInput.type=show?'text':'password';
+    toggleKey.textContent=show?'隠す':'表示';
+  });
+
+  saveSettings.addEventListener('click',async()=>{
+    const p=currentProvider();
+    const isChrome=p==='chromeai';
+    const key=apiKeyInput.value.trim();
+
+    if(!isChrome){
+      if(key){
+        setCurrentKey(key);
+        apiKeyInput.value='';
+        apiKeyInput.placeholder='設定済み（変更する場合だけ貼り付け）';
+      }else if(!currentKey()){
+        settingsState.textContent=providerName()+'のAPI Keyを貼り付けてください。';
+        return;
+      }
+    }
+
+    saveSettings.disabled=true;
+    const aiName=providerName();
+    settingsState.textContent=aiName+'を接続テスト中…';
+
+    try{
+      const reply=await testAIConnection();
+      settingsState.innerHTML='<span class="status-dot ok"></span>'+aiName+' 接続成功：'+escapeHTML(reply || '接続OK');
+      logInteraction(
+        'setting',
+        'AI設定',
+        '',
+        aiName+' / '+currentModelLabel()+' / 説明学年 '+currentGradeLabel(),
+        '接続テスト成功'
+      );
+      setTimeout(closeSettingsModal,1000);
+    }catch(e){
+      console.error(e);
+      if(e.kind==='billing'){
+        settingsState.innerHTML=
+          '<b>OpenAI APIの残高がありません。</b><br>'+
+          '上のAIを「Chrome内蔵AI」または「Gemini無料枠」に切り替えると、無料で利用できます。';
+      }else if(e.kind==='rate' && p==='gemini-free'){
+        settingsState.innerHTML=
+          '<b>Gemini無料枠の現在の上限に達しています。</b><br>'+
+          '時間をおいて再試行するか、「Chrome内蔵AI」を選ぶとAPI上限なしで利用できます。';
+      }else{
+        settingsState.textContent='接続できません：'+(e.message||e);
+      }
+    }finally{
+      saveSettings.disabled=false;
+    }
+  });
+
+  if(downloadCsv){
+    downloadCsv.addEventListener('click',downloadHistoryCSV);
+  }
+
+  window.addEventListener('beforeunload',()=>{
+    try{chromeAISession?.destroy()}catch{}
+  });
+
+  captureBtn.addEventListener('click',captureScreen);
+
+  // 初期canvas
+  canvas.width=1280;
+  canvas.height=720;
+  draw();
+})();
+</script>
+  <div class="site-credit">© Science Communication Laboratory, Kagawa University</div>
+</body>
+</html>
